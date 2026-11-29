@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Effects
 import Qt.labs.platform as Platform
 import MoteDeckSettings 1.0
 
@@ -434,6 +435,7 @@ ApplicationWindow {
 
             UiLabel {
                 objectName: "applicationUpdateMessage"
+                visible: text.length > 0
                 tokens: window.tokens
                 kind: bodyKind
                 Layout.fillWidth: true
@@ -451,7 +453,7 @@ ApplicationWindow {
                 kind: noteKind
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("当前版本：%1\nGitHub 版本：%2")
+                text: qsTr("当前版本 %1 · GitHub %2")
                     .arg(SettingsController.applicationVersion)
                     .arg(SettingsController.applicationUpdateLatestVersion)
             }
@@ -472,39 +474,114 @@ ApplicationWindow {
                     .arg(SettingsController.applicationUpdatePackageSizeText)
             }
 
-            UiLabel {
-                visible: applicationUpdateNotes.visible
-                tokens: window.tokens
-                kind: noteKind
+            // 发布说明截图：裁切成与说明同宽的横幅，底部渐隐到说明底色。
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: qsTr("更新说明")
-                font.weight: Font.Medium
-            }
+                spacing: 0
 
-            ScrollView {
-                id: applicationUpdateNotes
-                objectName: "applicationUpdateNotes"
-                visible: SettingsController.applicationUpdateReleaseNotes.length > 0
-                    && SettingsController.applicationUpdateState !== "check_error"
-                Layout.fillWidth: true
-                Layout.preferredHeight: 118
-                clip: true
+                Rectangle {
+                    id: applicationUpdateReleaseImageFrame
+                    objectName: "applicationUpdateReleaseImageFrame"
+                    // 不能绑定子项的 visible（父子可见性互相影响会一直为 false）。
+                    visible: SettingsController.applicationUpdateReleaseImageUrl.length > 0
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 200
+                    color: "transparent"
+                    clip: true
 
-                TextArea {
-                    width: applicationUpdateNotes.availableWidth
-                    readOnly: true
-                    selectByMouse: true
-                    wrapMode: TextEdit.Wrap
-                    textFormat: TextEdit.PlainText
-                    text: SettingsController.applicationUpdateReleaseNotes
-                    font.family: window.tokens.fontFamily
-                    font.pixelSize: window.tokens.fontSizeSmall
-                    color: window.tokens.textPrimary
-                    background: Rectangle {
-                        color: window.tokens.fieldBackground
-                        border.width: window.tokens.hairlineWidth
-                        border.color: window.tokens.border
-                        radius: window.tokens.cornerRadiusControl
+                    Image {
+                        id: applicationUpdateReleaseImage
+                        objectName: "applicationUpdateReleaseImage"
+                        anchors.fill: parent
+                        visible: status !== Image.Error
+                        source: SettingsController.applicationUpdateReleaseImageUrl
+                        sourceSize.width: 520
+                        sourceSize.height: 400
+                        asynchronous: true
+                        cache: true
+                        fillMode: Image.PreserveAspectCrop
+                        // 用遮罩把裁切后的图片裁成圆角。
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            maskEnabled: true
+                            maskSource: applicationUpdateReleaseImageMask
+                        }
+                    }
+
+                    Item {
+                        id: applicationUpdateReleaseImageMask
+                        anchors.fill: parent
+                        visible: false
+                        layer.enabled: true
+
+                        Rectangle {
+                            anchors.fill: parent
+                            // 与下方说明文字直接相连，底部不留圆角。
+                            topLeftRadius: window.tokens.cornerRadiusControl
+                            topRightRadius: window.tokens.cornerRadiusControl
+                            bottomLeftRadius: 0
+                            bottomRightRadius: 0
+                            color: "white"
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 72
+                        topLeftRadius: 0
+                        topRightRadius: 0
+                        bottomLeftRadius: 0
+                        bottomRightRadius: 0
+                        gradient: Gradient {
+                            GradientStop {
+                                position: 0.0
+                                color: Qt.alpha(window.tokens.fieldBackground, 0)
+                            }
+                            GradientStop {
+                                position: 1.0
+                                color: window.tokens.fieldBackground
+                            }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    id: applicationUpdateNotes
+                    objectName: "applicationUpdateNotes"
+                    visible: SettingsController.applicationUpdateReleaseNotes.length > 0
+                        && SettingsController.applicationUpdateState !== "check_error"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 180
+                    clip: true
+
+                    TextArea {
+                        width: applicationUpdateNotes.availableWidth
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        textFormat: TextEdit.RichText
+                        text: SettingsController.applicationUpdateReleaseNotes
+                        font.family: window.tokens.fontFamily
+                        font.pixelSize: window.tokens.fontSizeBody
+                        color: window.tokens.textPrimary
+                        leftPadding: 12
+                        rightPadding: 12
+                        topPadding: 10
+                        bottomPadding: 10
+                        background: Rectangle {
+                            color: window.tokens.fieldBackground
+                            border.width: applicationUpdateReleaseImageFrame.visible
+                                ? 0 : window.tokens.hairlineWidth
+                            border.color: window.tokens.border
+                            radius: window.tokens.cornerRadiusControl
+                            // 有截图时上边缘与图片无缝衔接。
+                            topLeftRadius: applicationUpdateReleaseImageFrame.visible
+                                ? 0 : radius
+                            topRightRadius: applicationUpdateReleaseImageFrame.visible
+                                ? 0 : radius
+                        }
                     }
                 }
             }
@@ -577,6 +654,7 @@ ApplicationWindow {
                 CompactButton {
                     objectName: "openDownloadedApplicationUpdateButton"
                     visible: SettingsController.applicationUpdateState === "downloaded"
+                        && !SettingsController.applicationUpdateInstallerStarted
                     tokens: window.tokens
                     text: qsTr("打开桌面")
                     highlighted: true

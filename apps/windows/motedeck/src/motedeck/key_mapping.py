@@ -387,6 +387,7 @@ COMPOSITE_STEP_KINDS = frozenset(
         ActionKind.MOUSE_MIDDLE_CLICK,
         ActionKind.QUICKER_URI,
         ActionKind.OPEN_APPLICATION,
+        ActionKind.CLOSE_APPLICATION,
         ActionKind.OPEN_REMOTE_MIC,
         ActionKind.OPEN_CODEX,
         ActionKind.OPEN_CLAUDE,

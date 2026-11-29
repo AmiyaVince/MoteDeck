@@ -29,6 +29,12 @@ Item {
                 launchAppPickerDialog.close()
                 return
             }
+            if (root.appPickerSource === "composite_close") {
+                compositeActionDialog.setCloseConfig("specified", process)
+                launchAppPickerDialog.close()
+                closeApplicationDialog.close()
+                return
+            }
             if (root.appPickerSource === "close_application") {
                 actionEditor.applyCloseApplication(
                     closeApplicationDialog.targetRow,
@@ -45,6 +51,8 @@ Item {
     property string appPickerSource: "mapping"
     // 聚焦输入框弹窗同理：按键映射 / 组合动作的某一步。
     property string focusDialogSource: "mapping"
+    // 「关闭应用」弹窗同理：按键映射 / 组合动作的某一步。
+    property string closeDialogSource: "mapping"
     // 「聚焦输入框」的完整配置弹窗：确认后回填带方式的动作文本。
     FocusInputDialog {
         id: focusInputDialog
@@ -70,14 +78,28 @@ Item {
         // 已有的窗口级鼠标位置旁路来算悬停。
         hoverScenePos: root.editorHoverScenePos
         onCurrentRequested: {
+            if (root.closeDialogSource === "composite") {
+                compositeActionDialog.setCloseConfig("current", "")
+                close()
+                return
+            }
             actionEditor.applyCloseApplication(
                 targetRow, targetTrigger, "current", "")
             close()
         }
         onSpecifiedRequested: {
-            // 保持本弹窗开着，应用选择器作为三级弹窗叠在上面。
             appPickerRowIndex = targetRow
             appPickerTrigger = targetTrigger
+            if (root.closeDialogSource === "composite") {
+                // 保持本弹窗开着，应用选择器作为三级弹窗叠在上面。
+                root.appPickerSource = "composite_close"
+                launchAppPickerDialog.purpose = "close"
+                launchAppPickerDialog.selectedProcess =
+                    compositeActionDialog.pendingCloseTarget()
+                launchAppPickerDialog.open()
+                return
+            }
+            // 保持本弹窗开着，应用选择器作为三级弹窗叠在上面。
             root.appPickerSource = "close_application"
             launchAppPickerDialog.purpose = "close"
             launchAppPickerDialog.selectedProcess = ""
@@ -104,6 +126,10 @@ Item {
             root.focusDialogSource = "composite"
             focusInputDialog.openForPayload(
                 compositeActionDialog.pendingFocusPayload())
+        }
+        onCloseConfigRequested: {
+            root.closeDialogSource = "composite"
+            closeApplicationDialog.open()
         }
     }
     // The application bar mirrors Logi Options+: the first chip is always the
@@ -1720,6 +1746,7 @@ Item {
             if (SettingsController.isCloseApplicationChoiceText(
                     SettingsController.formatActionText(option))) {
                 root.appPickerSource = "mapping"
+                root.closeDialogSource = "mapping"
                 closeApplicationDialog.targetRow = rowIndex
                 closeApplicationDialog.targetTrigger = activeTrigger
                 closeApplicationDialog.open()

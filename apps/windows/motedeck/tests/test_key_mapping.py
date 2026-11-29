@@ -339,6 +339,25 @@ class CompositeActionSerializationTests(unittest.TestCase):
                 {"kind": "focus_input", "keys": [], "focus_mode": "magic"}
             )
 
+    def test_composite_accepts_close_application_steps(self):
+        for step in (
+            key_mapping.ButtonAction(
+                key_mapping.ActionKind.CLOSE_APPLICATION,
+                close_mode=key_mapping.CLOSE_MODE_CURRENT,
+            ),
+            key_mapping.ButtonAction(
+                key_mapping.ActionKind.CLOSE_APPLICATION,
+                target="notepad.exe",
+                close_mode=key_mapping.CLOSE_MODE_SPECIFIED,
+            ),
+        ):
+            action = key_mapping.ButtonAction(
+                key_mapping.ActionKind.COMPOSITE, steps=(step,)
+            )
+            self.assertEqual(
+                key_mapping.ButtonAction.from_dict(action.to_dict()), action
+            )
+
     def test_composite_rejects_empty_steps(self):
         action = key_mapping.ButtonAction(key_mapping.ActionKind.COMPOSITE)
         with self.assertRaises(ValueError):

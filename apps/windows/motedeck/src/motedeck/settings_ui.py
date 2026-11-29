@@ -559,6 +559,7 @@ def focus_action_for_text(text: str) -> Optional[key_mapping.ButtonAction]:
 # 输入：application = 程序名/路径，hotkey = 快捷键，none = 直接可用。
 COMPOSITE_STEP_CATALOG: Tuple[Tuple[str, str, str], ...] = (
     (key_mapping.ActionKind.OPEN_APPLICATION.value, _LAUNCH_APPLICATION_DISPLAY, "application"),
+    (key_mapping.ActionKind.CLOSE_APPLICATION.value, _CLOSE_APPLICATION_DISPLAY, "close"),
     (key_mapping.ActionKind.FOCUS_INPUT.value, "聚焦输入框", "none"),
     (key_mapping.ActionKind.KEY_COMBO.value, "快捷键", "hotkey"),
     (key_mapping.ActionKind.SHOW_DESKTOP.value, "显示桌面", "none"),

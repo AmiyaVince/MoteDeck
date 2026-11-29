@@ -5820,7 +5820,7 @@ class SettingsControllerTests(unittest.TestCase):
             qt_settings_app.__version__,
         )
 
-    def test_manual_update_check_exposes_a_portable_download(self):
+    def test_manual_update_check_exposes_an_installer_download(self):
         controller, _ = self._make_controller()
         release = self._application_release()
         check_result = application_update.ApplicationUpdateCheck(
@@ -5841,15 +5841,18 @@ class SettingsControllerTests(unittest.TestCase):
             accepted = controller.checkForApplicationUpdate()
 
         self.assertTrue(accepted)
-        check.assert_called_once_with(qt_settings_app.__version__)
+        check.assert_called_once()
+        args, kwargs = check.call_args
+        self.assertEqual(args, (qt_settings_app.__version__,))
+        self.assertIn("update-cache", str(kwargs.get("cache_path", "")))
         self.assertEqual(controller.applicationUpdateState, "available")
         self.assertTrue(controller.applicationUpdateCanDownload)
         self.assertEqual(
             controller.applicationUpdateLatestVersion, release.version.text
         )
-        self.assertEqual(controller.applicationUpdatePackageKindText, "便携版 ZIP")
+        self.assertEqual(controller.applicationUpdatePackageKindText, "安装器")
         self.assertEqual(
-            controller.applicationUpdatePackageName, release.portable.name
+            controller.applicationUpdatePackageName, release.installer.name
         )
         self.assertIn("发现新版本", controller.statusMessage)
         self.assertEqual(dialog_requests, [True])
@@ -5877,7 +5880,10 @@ class SettingsControllerTests(unittest.TestCase):
             self.assertEqual(len(queued), 1)
             queued[0][0]()
 
-        check.assert_called_once_with(qt_settings_app.__version__)
+        check.assert_called_once_with(
+            qt_settings_app.__version__,
+            cache_path=mock.ANY,
+        )
         self.assertFalse(controller.applicationUpdateCheckBusy)
         self.assertEqual(controller.applicationUpdateState, "available")
 
@@ -5930,7 +5936,7 @@ class SettingsControllerTests(unittest.TestCase):
             application_update.RELEASES_PAGE_URL,
         )
 
-    def test_verified_portable_download_transitions_to_open_folder_state(self):
+    def test_verified_installer_download_runs_installer_and_keeps_no_desktop_copy(self):
         controller, _ = self._make_controller()
         release = self._application_release()
         check_result = application_update.ApplicationUpdateCheck(
@@ -5947,12 +5953,12 @@ class SettingsControllerTests(unittest.TestCase):
 
         def fake_download(selected_release, package_kind, destination, **kwargs):
             self.assertIs(selected_release, release)
-            self.assertIs(package_kind, application_update.PackageKind.PORTABLE)
-            path = Path(destination) / release.portable.name
+            self.assertIs(package_kind, application_update.PackageKind.INSTALLER)
+            path = Path(destination) / release.installer.name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"verified fixture")
             kwargs["progress_callback"](
-                release.portable.size, release.portable.size
+                release.installer.size, release.installer.size
             )
             return application_update.ApplicationUpdateDownload(
                 release, package_kind, path, False
@@ -5965,15 +5971,26 @@ class SettingsControllerTests(unittest.TestCase):
             qt_settings_app.application_update,
             "download_update_package",
             side_effect=fake_download,
-        ) as download:
+        ) as download, mock.patch.object(
+            qt_settings_app.application_update,
+            "launch_installer",
+        ) as launch, mock.patch.object(
+            qt_settings_app.application_update,
+            "save_update_to_desktop",
+        ) as save_to_desktop:
             self.assertTrue(controller.downloadApplicationUpdate())
 
         self.assertEqual(controller.applicationUpdateState, "downloaded")
         self.assertFalse(controller.applicationUpdateCanDownload)
         self.assertEqual(controller.applicationUpdateDownloadProgress, 1.0)
         self.assertTrue(Path(controller.applicationUpdateDownloadedPath).is_file())
-        self.assertEqual(Path(controller.applicationUpdateDownloadedPath).parent, self._desktop)
-        self.assertIn("不会覆盖现有目录", controller.applicationUpdateMessage)
+        self.assertNotEqual(
+            Path(controller.applicationUpdateDownloadedPath).parent, self._desktop
+        )
+        self.assertTrue(controller.applicationUpdateInstallerStarted)
+        launch.assert_called_once()
+        save_to_desktop.assert_not_called()
+        self.assertIn("安装程序已启动", controller.applicationUpdateMessage)
         cleanup.assert_called_once_with(
             controller._config_root / "updates",
             release.version,
@@ -6004,6 +6021,116 @@ class SettingsControllerTests(unittest.TestCase):
         self.assertEqual(controller.applicationUpdatePackageKindText, "安装器")
         self.assertEqual(
             controller.applicationUpdatePackageName, release.installer.name
+        )
+
+    def test_installer_download_runs_it_and_skips_the_desktop_copy(self):
+        with mock.patch.object(
+            qt_settings_app.hid_elevation_windows,
+            "is_installed_distribution",
+            return_value=True,
+        ):
+            controller, _ = self._make_controller()
+        release = self._application_release()
+        controller._set_application_update_release(release)
+        controller._application_update_available = True
+        controller._application_update_state = "available"
+
+        def fake_download(selected_release, package_kind, destination, **_kwargs):
+            path = Path(destination) / release.installer.name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"verified fixture")
+            return application_update.ApplicationUpdateDownload(
+                selected_release, package_kind, path, False
+            )
+
+        with mock.patch.object(
+            qt_settings_app.application_update,
+            "download_update_package",
+            side_effect=fake_download,
+        ), mock.patch.object(
+            qt_settings_app.application_update, "launch_installer"
+        ) as launch, mock.patch.object(
+            qt_settings_app.application_update, "save_update_to_desktop"
+        ) as save_to_desktop:
+            self.assertTrue(controller.downloadApplicationUpdate())
+
+        launch.assert_called_once()
+        save_to_desktop.assert_not_called()
+        self.assertEqual(controller.applicationUpdateState, "downloaded")
+        self.assertTrue(controller.applicationUpdateInstallerStarted)
+        self.assertIn("安装程序已启动", controller.applicationUpdateMessage)
+        self.assertIn("自动删除", controller.applicationUpdateMessage)
+
+    def test_installer_launch_failure_falls_back_to_the_desktop(self):
+        with mock.patch.object(
+            qt_settings_app.hid_elevation_windows,
+            "is_installed_distribution",
+            return_value=True,
+        ):
+            controller, _ = self._make_controller()
+        release = self._application_release()
+        controller._set_application_update_release(release)
+        controller._application_update_available = True
+        controller._application_update_state = "available"
+
+        def fake_download(selected_release, package_kind, destination, **_kwargs):
+            path = Path(destination) / release.installer.name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"verified fixture")
+            return application_update.ApplicationUpdateDownload(
+                selected_release, package_kind, path, False
+            )
+
+        def fake_save(download, desktop_directory, **_kwargs):
+            target = Path(desktop_directory) / download.path.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(download.path.read_bytes())
+            return application_update.ApplicationUpdateDownload(
+                download.release, download.package_kind, target, False
+            )
+
+        with mock.patch.object(
+            qt_settings_app.application_update,
+            "download_update_package",
+            side_effect=fake_download,
+        ), mock.patch.object(
+            qt_settings_app.application_update,
+            "launch_installer",
+            side_effect=application_update.ApplicationUpdateError(
+                "installer_launch_failed", "无法启动安装程序，更新包已保留。"
+            ),
+        ), mock.patch.object(
+            qt_settings_app.application_update,
+            "save_update_to_desktop",
+            side_effect=fake_save,
+        ):
+            self.assertTrue(controller.downloadApplicationUpdate())
+
+        self.assertFalse(controller.applicationUpdateInstallerStarted)
+        self.assertIn("自动运行安装程序失败", controller.applicationUpdateMessage)
+        self.assertTrue(Path(controller.applicationUpdateDownloadedPath).is_file())
+
+    def test_release_notes_image_is_exposed_separately_from_markdown(self):
+        from dataclasses import replace
+
+        controller, _ = self._make_controller()
+        release = replace(
+            self._application_release(),
+            notes=(
+                "![界面](https://github.com/user-attachments/assets/preview)\n\n"
+                "# 0.2.0\n\n- **关闭应用**：按键可以直接关掉程序。"
+            ),
+        )
+        controller._set_application_update_release(release)
+
+        self.assertEqual(
+            controller.applicationUpdateReleaseImageUrl,
+            "https://github.com/user-attachments/assets/preview",
+        )
+        self.assertNotIn("![", controller.applicationUpdateReleaseNotes)
+        self.assertIn("<b>0.2.0</b>", controller.applicationUpdateReleaseNotes)
+        self.assertIn(
+            "• <b>关闭应用</b>", controller.applicationUpdateReleaseNotes
         )
 
     def test_download_cancel_is_retryable_and_duplicate_clicks_are_blocked(self):
@@ -8509,7 +8636,7 @@ controller._application_update_startup_attempted = False
 controller._background_task_runner = lambda target, _name: target()
 m.APPLICATION_UPDATE_CHECK_ENABLED = True
 u.claim_daily_update_check = lambda _cache: True
-u.check_for_update = lambda _version: u.ApplicationUpdateCheck(
+u.check_for_update = lambda _version, **_kwargs: u.ApplicationUpdateCheck(
     u.UpdateCheckOutcome.UPDATE_AVAILABLE, u.parse_application_version(m.__version__), release)
 notices = []
 controller.applicationUpdateNotificationRequested.connect(notices.append)
@@ -8595,7 +8722,7 @@ controller._application_update_download_busy = False
 controller._application_update_download_received = (
     controller._application_update_package_size
 )
-controller._application_update_message = "便携版已下载并通过校验。"
+controller._application_update_message = "更新包已下载并通过校验。"
 controller.applicationUpdateChanged.emit()
 render(window, app, 6)
 downloaded = {
@@ -10312,7 +10439,7 @@ class SettingsShellSourceContractTests(unittest.TestCase):
             "SettingsController.checkForApplicationUpdate()", self.device_qml
         )
         self.assertIn('objectName: "applicationUpdateDialog"', self.main_qml)
-        self.assertIn("textFormat: TextEdit.PlainText", self.main_qml)
+        self.assertIn("textFormat: TextEdit.RichText", self.main_qml)
         self.assertIn('qsTr("下载更新")', self.main_qml)
         self.assertIn('qsTr("打开桌面")', self.main_qml)
         self.assertIn(
@@ -10857,7 +10984,9 @@ class ThreePageSettingsSourceContractTests(unittest.TestCase):
         self.assertIn("minimumHeight: 660", self.main_qml)
         self.assertIn("property int windowFrameGap: 0", self.tokens_qml)
         self.assertIn("property int windowClientRadius: 8", self.tokens_qml)
-        self.assertNotIn("import QtQuick.Effects", self.main_qml)
+        # QtQuick.Effects 只给更新弹窗的截图做圆角遮罩，不用于窗口阴影。
+        self.assertEqual(self.main_qml.count("import QtQuick.Effects"), 1)
+        self.assertEqual(self.main_qml.count("MultiEffect"), 1)
         self.assertNotIn("clientShellShadow", self.main_qml)
         self.assertNotIn("windowShadow", self.tokens_qml)
 
@@ -11414,7 +11543,7 @@ class OffscreenQmlLoadTests(unittest.TestCase):
                 self.assertLessEqual(dialog["bottom"], height + 0.5)
                 self.assertEqual(available["title"], "发现新版本")
                 self.assertIn("0.2.0-candidate.16", available["version"])
-                self.assertIn("便携版 ZIP", available["package"])
+                self.assertIn("安装器", available["package"])
                 self.assertTrue(available["notes"]["visible"])
                 self.assertTrue(available["close"]["visible"])
                 self.assertTrue(available["release"]["visible"])

@@ -20,7 +20,6 @@ from . import input_focus_windows
 from . import device_catalog
 from . import element_navigation_control_windows
 from . import frida_compat
-from . import hid_elevation_windows
 from . import hotkey
 from . import hotkey_capture_windows
 from . import key_detection_bridge
@@ -261,6 +260,7 @@ class SettingsController(QObject):
     _bridgeRestartStopReady = Signal(object)
     _bridgeStopReady = Signal(object)
     _applicationUpdateCheckReady = Signal(object)
+    _applicationUpdateImageReady = Signal(object)
     _applicationUpdateDownloadReady = Signal(object)
     _applicationUpdateProgressReady = Signal(object)
     _vokiePluginDownloadReady = Signal(str)
@@ -306,6 +306,9 @@ class SettingsController(QObject):
         self._applicationUpdateCheckReady.connect(
             self._on_application_update_check_ready
         )
+        self._applicationUpdateImageReady.connect(
+            self._on_application_update_image_ready
+        )
         self._applicationUpdateDownloadReady.connect(
             self._on_application_update_download_ready
         )
@@ -323,9 +326,6 @@ class SettingsController(QObject):
         application_update.cleanup_obsolete_update_downloads(
             self._config_root / "updates",
             __version__,
-        )
-        self._hid_helper_installed_distribution = (
-            hid_elevation_windows.is_installed_distribution()
         )
         self._config, self._bindings, self._configuration_issues = (
             config.load_window_settings(self._config_root)
@@ -559,6 +559,7 @@ class SettingsController(QObject):
         self._application_update_state = "idle"
         self._application_update_message = ""
         self._application_update_release_notes = ""
+        self._application_update_release_image = ""
         self._application_update_release_url = application_update.RELEASES_PAGE_URL
         self._application_update_release = None
         self._application_update_available = False
@@ -571,6 +572,7 @@ class SettingsController(QObject):
         self._application_update_package_size = 0
         self._application_update_download_received = 0
         self._application_update_download_path = ""
+        self._application_update_installer_started = False
         self._settings_dirty = bool(self._removed_voice_bindings) and not self.configurationReadOnly
         self._mapping_dirty = bool(self._removed_voice_bindings) and not self.configurationReadOnly
         self._settings_revision = 0
@@ -5903,6 +5905,16 @@ class SettingsController(QObject):
         lambda self: self._application_update_release_notes,
         notify=applicationUpdateChanged,
     )
+    applicationUpdateReleaseImageUrl = Property(
+        str,
+        lambda self: self._application_update_release_image,
+        notify=applicationUpdateChanged,
+    )
+    applicationUpdateInstallerStarted = Property(
+        bool,
+        lambda self: self._application_update_installer_started,
+        notify=applicationUpdateChanged,
+    )
     applicationUpdateReleaseUrl = Property(
         str,
         lambda self: self._application_update_release_url,
@@ -8512,34 +8524,25 @@ class SettingsController(QObject):
         )
 
     def _application_update_package_kind(self):
-        release = self._application_update_release
-        if release is not None:
-            if (
-                self._hid_helper_installed_distribution
-                and release.installer is not None
-            ):
-                return application_update.PackageKind.INSTALLER
-            if release.portable is not None:
-                return application_update.PackageKind.PORTABLE
-            if release.installer is not None:
-                return application_update.PackageKind.INSTALLER
-        return (
-            application_update.PackageKind.INSTALLER
-            if self._hid_helper_installed_distribution
-            else application_update.PackageKind.PORTABLE
-        )
+        # 只发布安装器：更新一律下载安装器并自动运行。
+        # package_for 仍会回退到旧发布里的便携包，那里保留手动解压的旧流程。
+        return application_update.PackageKind.INSTALLER
 
     def _set_application_update_release(self, release) -> None:
         self._application_update_release = release
         self._application_update_release_url = release.release_url
+        image_url, _notes = application_update.split_release_notes(release.notes)
+        self._application_update_release_image = image_url
         self._application_update_release_notes = (
-            release.notes or "暂无更新说明。"
+            application_update.render_release_notes_html(release.notes)
+            or "暂无更新说明。"
         )
         package = release.package_for(self._application_update_package_kind())
         self._application_update_package_name = package.name
         self._application_update_package_size = package.size
         self._application_update_download_received = 0
         self._application_update_download_path = ""
+        self._application_update_installer_started = False
 
     @Slot(result=bool)
     def checkForApplicationUpdate(self) -> bool:
@@ -8584,12 +8587,14 @@ class SettingsController(QObject):
         self._application_update_state = "checking"
         self._application_update_message = "正在检查 GitHub 更新…"
         self._application_update_release_notes = ""
+        self._application_update_release_image = ""
         self._application_update_release_url = application_update.RELEASES_PAGE_URL
         self._application_update_release = None
         self._application_update_package_name = ""
         self._application_update_package_size = 0
         self._application_update_download_received = 0
         self._application_update_download_path = ""
+        self._application_update_installer_started = False
         if not silent:
             self._set_error_message("")
             self._set_status_message(
@@ -8604,7 +8609,13 @@ class SettingsController(QObject):
                 ):
                     result = None
                 else:
-                    result = application_update.check_for_update(__version__)
+                    # 图片放到检查结果出来之后再单独下载，避免拖慢检查。
+                    result = application_update.check_for_update(
+                        __version__,
+                        cache_path=self._config_root
+                        / "update-cache"
+                        / "releases.json",
+                    )
                 payload = (True, result)
             except application_update.ApplicationUpdateError as exc:
                 payload = (False, exc)
@@ -8643,7 +8654,7 @@ class SettingsController(QObject):
     def _on_application_update_check_ready(self, payload: object) -> None:
         if self._application_update_result_discarded():
             return
-        succeeded, value = payload
+        succeeded, value, *extra = payload
         silent = self._application_update_check_silent
         self._application_update_check_silent = False
         self._application_update_check_busy = False
@@ -8678,13 +8689,11 @@ class SettingsController(QObject):
         ):
             self._application_update_available = True
             self._application_update_state = "available"
-            self._application_update_message = (
-                f"发现新版本 {result.release.version.text}。"
-            )
+            self._application_update_message = ""
         elif result.outcome is application_update.UpdateCheckOutcome.CURRENT:
             self._application_update_available = False
             self._application_update_state = "current"
-            self._application_update_message = "当前已是最新版本。"
+            self._application_update_message = ""
         else:
             self._application_update_available = False
             self._application_update_state = "local_newer"
@@ -8692,10 +8701,17 @@ class SettingsController(QObject):
                 "当前版本比 GitHub 上可下载的版本更新。"
             )
         if not silent:
-            self._set_status_message(
-                self._application_update_message, self._DEVICE_PAGE_INDEX
-            )
+            status_text = self._application_update_message
+            if not status_text:
+                if self._application_update_state == "available":
+                    status_text = (
+                        f"发现新版本 {result.release.version.text}。"
+                    )
+                elif self._application_update_state == "current":
+                    status_text = "当前已是最新版本。"
+            self._set_status_message(status_text, self._DEVICE_PAGE_INDEX)
         self.applicationUpdateChanged.emit()
+        self._start_application_update_image_fetch(result.release)
         if not self._application_update_operation_blocked():
             if silent:
                 self.applicationUpdateNotificationRequested.emit(
@@ -8703,6 +8719,41 @@ class SettingsController(QObject):
                 )
             else:
                 self.applicationUpdateDialogRequested.emit()
+
+    def _start_application_update_image_fetch(self, release) -> None:
+        """检查结果展示后再单独下载截图，不拖慢检查本身。"""
+        image_url, _notes = application_update.split_release_notes(release.notes)
+        if not image_url:
+            return
+
+        def run() -> None:
+            cached = application_update.fetch_release_image(
+                image_url,
+                self._config_root / "update-cache" / "release-images",
+            )
+            self._emit_background_result(
+                self._applicationUpdateImageReady,
+                (image_url, str(cached) if cached is not None else ""),
+            )
+
+        try:
+            self._start_background_task(run, "remote-mic-update-image")
+        except Exception:  # noqa: BLE001 - 图片只是装饰，失败就不显示
+            pass
+
+    def _on_application_update_image_ready(self, payload: object) -> None:
+        if self._application_update_result_discarded():
+            return
+        image_url, local_path = payload
+        if not local_path or self._application_update_release is None:
+            return
+        current_url, _notes = application_update.split_release_notes(
+            self._application_update_release.notes
+        )
+        if current_url != image_url:
+            return
+        self._application_update_release_image = Path(local_path).as_uri()
+        self.applicationUpdateChanged.emit()
 
     @Slot(result=bool)
     def downloadApplicationUpdate(self) -> bool:
@@ -8727,6 +8778,7 @@ class SettingsController(QObject):
         )
         self._application_update_download_received = 0
         self._application_update_download_path = ""
+        self._application_update_installer_started = False
         self._set_error_message("")
         self._set_status_message(
             self._application_update_message, self._DEVICE_PAGE_INDEX
@@ -8754,14 +8806,29 @@ class SettingsController(QObject):
                     cancel_event=cancel_event,
                     progress_callback=report_progress,
                 )
-                if not desktop:
-                    raise application_update.ApplicationUpdateError(
-                        "desktop_unavailable", "无法找到桌面，更新包保留在下载缓存中，请稍后重试。"
+                if package_kind is application_update.PackageKind.INSTALLER:
+                    # 安装器直接运行，安装结束后由后台线程删除安装包；
+                    # 启动失败时才退回桌面手动安装的旧方式。
+                    try:
+                        application_update.launch_installer(result.path)
+                    except application_update.ApplicationUpdateError as exc:
+                        if not desktop:
+                            raise
+                        result = application_update.save_update_to_desktop(
+                            result, Path(desktop), cancel_event=cancel_event
+                        )
+                        payload = (True, result, False, str(exc))
+                    else:
+                        payload = (True, result, True, "")
+                else:
+                    if not desktop:
+                        raise application_update.ApplicationUpdateError(
+                            "desktop_unavailable", "无法找到桌面，更新包保留在下载缓存中，请稍后重试。"
+                        )
+                    result = application_update.save_update_to_desktop(
+                        result, Path(desktop), cancel_event=cancel_event
                     )
-                result = application_update.save_update_to_desktop(
-                    result, Path(desktop), cancel_event=cancel_event
-                )
-                payload = (True, result)
+                    payload = (True, result, False, "")
             except application_update.ApplicationUpdateCancelled as exc:
                 payload = (False, exc)
             except application_update.ApplicationUpdateError as exc:
@@ -8810,7 +8877,9 @@ class SettingsController(QObject):
     def _on_application_update_download_ready(self, payload: object) -> None:
         if self._application_update_result_discarded():
             return
-        succeeded, value = payload
+        succeeded, value, *extra = payload
+        auto_installed = bool(extra[0]) if extra else False
+        launch_warning = str(extra[1]) if len(extra) > 1 else ""
         self._application_update_download_busy = False
         self._application_update_download_cancel_event = None
         if not succeeded:
@@ -8836,11 +8905,21 @@ class SettingsController(QObject):
         result = value
         self._application_update_available = False
         self._application_update_state = "downloaded"
+        self._application_update_installer_started = auto_installed
         self._application_update_download_received = (
             self._application_update_package_size
         )
         self._application_update_download_path = str(result.path)
-        if result.package_kind is application_update.PackageKind.INSTALLER:
+        if auto_installed:
+            self._application_update_message = (
+                "安装程序已启动，请按安装向导完成更新；安装包会在结束后自动删除。"
+            )
+        elif launch_warning:
+            self._application_update_message = (
+                "更新包已保存到桌面并通过校验，但自动运行安装程序失败"
+                f"（{launch_warning}）。请先完全退出MoteDeck，再手动运行安装器。"
+            )
+        elif result.package_kind is application_update.PackageKind.INSTALLER:
             self._application_update_message = (
                 "更新包已保存到桌面并通过校验。请先完全退出MoteDeck，再在文件夹中"
                 "手动运行安装器；程序不会自动安装。"
@@ -8852,7 +8931,9 @@ class SettingsController(QObject):
             )
         self._set_error_message("")
         self._set_status_message(
-            "更新包已保存到桌面并通过校验。", self._DEVICE_PAGE_INDEX
+            "安装程序已启动，结束后会自动删除安装包。"
+            if auto_installed else "更新包已保存到桌面并通过校验。",
+            self._DEVICE_PAGE_INDEX,
         )
         self.applicationUpdateChanged.emit()
 

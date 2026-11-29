@@ -29,6 +29,8 @@ SettingsDialog {
     property int pendingAppIndex: -1
     // 「聚焦输入框」步骤复用聚焦输入框配置弹窗（三级弹窗）。
     property int pendingFocusIndex: -1
+    // 「关闭应用」步骤复用关闭应用弹窗（三级弹窗）。
+    property int pendingCloseIndex: -1
     readonly property var catalogLabels: {
         const labels = []
         for (let i = 0; i < catalog.length; ++i)
@@ -39,6 +41,7 @@ SettingsDialog {
     signal stepsAccepted(string text)
     signal applicationPickRequested()
     signal focusConfigRequested()
+    signal closeConfigRequested()
 
     Component.onCompleted: {
         catalog = SettingsController.compositeStepCatalog()
@@ -73,6 +76,7 @@ SettingsDialog {
                     label: String(entry.label),
                     param: String(entry.param),
                     target: String(item.target || ""),
+                    closeMode: String(item.close_mode || ""),
                     hotkey: Array.isArray(item.keys) ? item.keys.join("+") : "",
                     // 聚焦输入框的完整配置（方式与学习数据）原样带走。
                     focusPayload: JSON.stringify({
@@ -101,6 +105,7 @@ SettingsDialog {
             label: String(entry.label),
             param: String(entry.param),
             target: "",
+            closeMode: "",
             hotkey: "",
             focusPayload: '{"mode":"auto"}'
         })
@@ -211,6 +216,37 @@ SettingsDialog {
         errorText = ""
     }
 
+    function closeValue(closeMode, target) {
+        const mode = String(closeMode || "")
+        if (mode.length === 0)
+            return qsTr("未选择关闭方式")
+        return SettingsController.closeApplicationText(mode, String(target || ""))
+    }
+
+    function requestCloseConfig(index) {
+        if (index < 0 || index >= steps.length)
+            return
+        pendingCloseIndex = index
+        closeConfigRequested()
+    }
+
+    function pendingCloseTarget() {
+        if (pendingCloseIndex < 0 || pendingCloseIndex >= steps.length)
+            return ""
+        return String(steps[pendingCloseIndex].target || "")
+    }
+
+    function setCloseConfig(mode, target) {
+        const index = pendingCloseIndex
+        pendingCloseIndex = -1
+        if (index < 0 || index >= steps.length)
+            return
+        steps[index].closeMode = String(mode || "")
+        steps[index].target = String(target === undefined ? "" : target || "")
+        steps = steps.slice()
+        errorText = ""
+    }
+
     function commit() {
         if (steps.length === 0) {
             errorText = qsTr("请先添加至少一个动作")
@@ -253,6 +289,21 @@ SettingsDialog {
                     return false
                 }
                 item.target = target
+            } else if (step.param === "close") {
+                const mode = String(step.closeMode || "")
+                if (mode.length === 0) {
+                    errorText = qsTr("第 %1 步还没选择关闭方式，请点「选择」").arg(i + 1)
+                    return false
+                }
+                item.close_mode = mode
+                if (mode === "specified") {
+                    const target = String(step.target || "").trim()
+                    if (target.length === 0) {
+                        errorText = qsTr("第 %1 步还没选择要关闭的程序").arg(i + 1)
+                        return false
+                    }
+                    item.target = target
+                }
             } else if (step.param === "hotkey") {
                 const tokens = String(step.hotkey || "").split("+")
                     .map(function(token) { return token.trim().toLowerCase() })
@@ -284,6 +335,7 @@ SettingsDialog {
         dragTarget = -1
         dragRowHeight = 0
         pendingAppIndex = -1
+        pendingCloseIndex = -1
     }
     onAccepted: {
         if (!root.commit()) {
@@ -418,6 +470,21 @@ SettingsDialog {
                                         text: root.focusValue(
                                             stepRow.modelData.focusPayload)
                                     }
+                                    // 关闭应用：显示关闭方式 / 目标，点右侧「选择」开三级弹窗。
+                                    UiLabel {
+                                        visible: stepRow.modelData.param === "close"
+                                        tokens: root.tokens
+                                        kind: noteKind
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        elide: Text.ElideMiddle
+                                        color: String(stepRow.modelData.closeMode || "").length > 0
+                                            ? root.tokens.textSecondary
+                                            : root.tokens.textTertiary
+                                        text: root.closeValue(
+                                            stepRow.modelData.closeMode,
+                                            stepRow.modelData.target)
+                                    }
                                     // 快捷键：仍然手填（例如 ctrl+shift+a）。
                                     CompactTextField {
                                         visible: stepRow.modelData.param === "hotkey"
@@ -439,6 +506,14 @@ SettingsDialog {
                                     compactMinimumWidth: 56
                                     text: qsTr("选择")
                                     onClicked: root.requestApplication(stepRow.index)
+                                }
+                                CompactButton {
+                                    visible: stepRow.modelData.param === "close"
+                                    tokens: root.tokens
+                                    flat: true
+                                    compactMinimumWidth: 56
+                                    text: qsTr("选择")
+                                    onClicked: root.requestCloseConfig(stepRow.index)
                                 }
                                 CompactButton {
                                     visible: stepRow.modelData.kind === "focus_input"

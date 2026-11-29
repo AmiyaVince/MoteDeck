@@ -1192,6 +1192,35 @@ class CompositeActionDisplayTests(unittest.TestCase):
             ),
         )
 
+    def test_composite_with_close_step_round_trip(self):
+        # 组合动作里可以嵌套「关闭应用」（当前 / 指定两种方式）。
+        current = key_mapping.ButtonAction(
+            key_mapping.ActionKind.CLOSE_APPLICATION,
+            close_mode=key_mapping.CLOSE_MODE_CURRENT,
+        )
+        specified = key_mapping.ButtonAction(
+            key_mapping.ActionKind.CLOSE_APPLICATION,
+            target="notepad.exe",
+            close_mode=key_mapping.CLOSE_MODE_SPECIFIED,
+        )
+        action = key_mapping.ButtonAction(
+            key_mapping.ActionKind.COMPOSITE,
+            steps=(
+                key_mapping.ButtonAction(
+                    key_mapping.ActionKind.OPEN_APPLICATION, target="chrome.exe"
+                ),
+                current,
+                specified,
+            ),
+        )
+        text = _action_to_display(action)
+        self.assertIn("关闭当前应用", text)
+        self.assertEqual(_display_to_action(text), action)
+        self.assertIn(
+            "close_application",
+            [kind for kind, _, _ in settings_ui.composite_step_catalog()],
+        )
+
     def test_composite_display_round_trip(self):
         action = key_mapping.ButtonAction(
             key_mapping.ActionKind.COMPOSITE,
