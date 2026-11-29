@@ -130,6 +130,71 @@ def _record_symbol(record, state, sha256, pdb_index="", http_status=-1, pdb_byte
         pass
 
 
+def _system_proxy() -> str:
+    """返回已启用的 Windows 系统 HTTP 代理（curl --proxy 参数格式）。
+
+    curl 不读取 WinINET 系统代理，代理软件只开「系统代理」时直连照样超时。
+    只读当前用户的 Internet Settings，不解析 PAC（AutoConfigURL）。
+    """
+    import winreg
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ) as key:
+            enabled, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            server, _ = winreg.QueryValueEx(key, "ProxyServer")
+    except OSError:
+        return ""
+    if type(enabled) is not int or not enabled or not isinstance(server, str):
+        return ""
+    server = server.strip()
+    if not server:
+        return ""
+    if "=" in server:
+        # 形如 "http=127.0.0.1:7890;https=127.0.0.1:7890"；curl 的单个 --proxy
+        # 对所有协议生效，优先取 http 条目，拿不到再退回 https 条目。
+        entries = {}
+        for part in server.split(";"):
+            scheme, separator, value = part.partition("=")
+            if separator:
+                entries[scheme.strip().lower()] = value.strip()
+        server = entries.get("http") or entries.get("https") or ""
+        if not server:
+            return ""
+    if "://" not in server:
+        server = "http://" + server
+    return server
+
+
+def _fetch_pdb(url: str, temporary: Path, proxy: str) -> tuple[int, bool]:
+    """执行一次 curl 下载；返回 (HTTP 状态码, 是否拿到完整 PDB)。"""
+    curl = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    command = [str(curl), "--location", "--silent", "--show-error",
+               "--connect-timeout", "4", "--max-time", "12",
+               "--max-filesize", "2097152", "--write-out", "%{http_code}",
+               "--output", str(temporary), url]
+    if proxy:
+        command[1:1] = ["--proxy", proxy]
+    try:
+        result = subprocess.run(
+            command, capture_output=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return -1, False
+    text = result.stdout.decode("ascii", "ignore").strip()
+    status = int(text) if text.isdigit() else -1
+    complete = (
+        result.returncode == 0
+        and temporary.is_file()
+        and 100_000 <= temporary.stat().st_size <= 2_097_152
+        and temporary.read_bytes()[:32].startswith(b"Microsoft C/C++ MSF 7.00")
+    )
+    return status, complete
+
+
 def _ensure_pdb(module: Path, digest: str, record=None) -> tuple[Path, str]:
     try:
         name, index = _pdb_identity(module)
@@ -146,35 +211,23 @@ def _ensure_pdb(module: Path, digest: str, record=None) -> tuple[Path, str]:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f"{name}.{os.getpid()}.{threading.get_ident()}.tmp")
     url = f"https://msdl.microsoft.com/download/symbols/{name}/{index}/{name}"
-    curl = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    # 代理软件通常只开系统代理：先走系统代理（成功就不用等直连超时），
+    # 再直连兜底。下载失败不写入进程内的 404 备忘，下一次启动和后台预取
+    # 都会重新尝试；只有微软明确返回 404 才记成「没有公开符号」。
+    proxy = _system_proxy()
     status = -1
-    try:
-        result = subprocess.run(
-            [str(curl), "--location", "--silent", "--show-error", "--max-time", "15",
-             "--max-filesize", "2097152", "--write-out", "%{http_code}",
-             "--output", str(temporary), url],
-            capture_output=True, timeout=18, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        text = result.stdout.decode("ascii", "ignore").strip()
-        status = int(text) if text.isdigit() else -1
-        if result.returncode or not temporary.is_file() or not 100_000 <= temporary.stat().st_size <= 2_097_152:
-            if status == 404:
-                # 404 表示微软没有公开这个构建的 PDB，重试不会改变结果。
-                _PDB_FAILURES[digest] = "hid_symbol_no_public_pdb"
-                _record_symbol(record, "no_public_pdb", digest, index, status)
-                raise TapError("hid_symbol_no_public_pdb")
-            _record_symbol(record, "download_failed", digest, index, status)
-            raise TapError("hid_symbol_unavailable")
-        if not temporary.read_bytes()[:32].startswith(b"Microsoft C/C++ MSF 7.00"):
-            _record_symbol(record, "download_failed", digest, index, status)
-            raise TapError("hid_symbol_unavailable")
-        os.replace(temporary, target)
-        return target, index
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        _record_symbol(record, "download_failed", digest, index, status)
-        raise TapError("hid_symbol_unavailable") from exc
-    finally:
+    for attempt_proxy in ([proxy] if proxy else []) + [""]:
+        status, complete = _fetch_pdb(url, temporary, attempt_proxy)
+        if status == 404:
+            _PDB_FAILURES[digest] = "hid_symbol_no_public_pdb"
+            _record_symbol(record, "no_public_pdb", digest, index, status)
+            raise TapError("hid_symbol_no_public_pdb")
+        if complete:
+            os.replace(temporary, target)
+            return target, index
         temporary.unlink(missing_ok=True)
+    _record_symbol(record, "download_failed", digest, index, status)
+    raise TapError("hid_symbol_unavailable")
 
 
 class _SymbolInfo(ctypes.Structure):
@@ -419,3 +472,35 @@ class HidTap:
             except Exception:
                 pass
             self.session = None
+
+
+def google_remote_present() -> bool:
+    """当前系统是否登记了受支持的谷歌 HID 遥控器（不要求已选中）。"""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\BTHLEDevice") as root:
+            for index in range(winreg.QueryInfoKey(root)[0]):
+                name = winreg.EnumKey(root, index).casefold()
+                if name.startswith(_HID_SERVICE) and any(hardware in name for hardware in _GOOGLE_HARDWARE):
+                    return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def prefetch_symbols() -> None:
+    """提前把当前驱动构建的 PDB 下载进缓存，供之后启动的接收服务直接命中。
+
+    尽力而为：没有谷歌遥控器、构建已内置在对照表里、或下载失败都直接返回，
+    不改变任何状态；启动服务时仍会按同一套代理/直连逻辑再试一次。
+    """
+    try:
+        if not MODULE.is_file() or not google_remote_present():
+            return
+        digest = hashlib.sha256(MODULE.read_bytes()).hexdigest()
+        if digest in _KNOWN_BUILD_RVAS:
+            return
+        _ensure_pdb(MODULE, digest)
+    except (OSError, TapError):
+        return

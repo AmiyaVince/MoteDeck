@@ -1282,6 +1282,28 @@ def describe_log_open_result(result: logging_setup.LogOpenResult) -> str:
     return f"无法打开日志目录（{result.error}）：{result.location.directory}"
 
 
+def _warm_hid_symbols() -> None:
+    """后台预取蓝牙驱动符号，避免第一次启动谷歌遥控器服务时联网等待。
+
+    预取写进所有进程共用的符号缓存；真正启动接收服务时（可能在另一个子
+    进程里）直接命中，不再重复下载。失败不影响任何功能。
+    """
+    import sys
+    import threading
+
+    if sys.platform != "win32":
+        return
+
+    def _run() -> None:
+        try:
+            from . import chromecast_hid_tap_windows
+            chromecast_hid_tap_windows.prefetch_symbols()
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, name="hid-symbol-prefetch", daemon=True).start()
+
+
 def main(*, start_hidden: bool = False, start_bridge: bool = False) -> None:
     """Launches the Qt Quick/QML settings window (XRBM-030). Imports
     ``qt_settings_app`` lazily so importing THIS module (e.g. from
@@ -1293,6 +1315,7 @@ def main(*, start_hidden: bool = False, start_bridge: bool = False) -> None:
 
     from . import qt_settings_app
 
+    _warm_hid_symbols()
     qt_settings_app.run_settings_window(
         start_hidden=start_hidden,
         start_bridge=start_bridge,

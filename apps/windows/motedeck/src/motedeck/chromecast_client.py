@@ -253,9 +253,10 @@ class Client:
                 now = time.monotonic()
                 if self.cancel.is_set() and not outgoing.closed:
                     pipe.write(outgoing.encode("stop"))
-                    # A fallback symbol lookup is bounded to 18 seconds; let
-                    # its worker finish and detach before declaring peer loss.
-                    stop_deadline = now + 25
+                    # A symbol lookup tries the system proxy and then a direct
+                    # connection (about 15 seconds each); let its worker finish
+                    # and detach before declaring peer loss.
+                    stop_deadline = now + 40
                 if stop_deadline is not None and now >= stop_deadline:
                     raise PipeError("peer_lost")
                 if not self.ready.is_set() and now > ready_deadline:

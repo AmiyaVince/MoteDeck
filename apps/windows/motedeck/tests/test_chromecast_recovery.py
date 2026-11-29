@@ -2,7 +2,7 @@
 import unittest
 from unittest import mock
 
-from motedeck import chromecast_hid_source, chromecast_hid_worker
+from motedeck import chromecast_hid_source, chromecast_hid_tap_windows, chromecast_hid_worker
 from motedeck.chromecast_buttons import empty_stop_details
 from motedeck.chromecast_channel import Channel, DIAGNOSTIC_REASONS, SessionIdentity
 from motedeck.chromecast_client import message
@@ -71,6 +71,31 @@ class SymbolBuildTableTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assertTrue(message(reason).strip())
                 self.assertNotEqual(message(reason), message("capture_failed"))
+
+
+class SystemProxyTests(unittest.TestCase):
+    """符号下载要先走系统代理：代理软件通常只开「系统代理」，curl 不认。"""
+
+    def _proxy(self, enabled, server):
+        with mock.patch("winreg.OpenKey"), \
+                mock.patch("winreg.QueryValueEx", side_effect=[(enabled, 4), (server, 1)]):
+            return chromecast_hid_tap_windows._system_proxy()
+
+    def test_disabled_proxy_is_ignored(self):
+        self.assertEqual(self._proxy(0, "127.0.0.1:7890"), "")
+
+    def test_host_and_port_get_http_scheme(self):
+        self.assertEqual(self._proxy(1, "127.0.0.1:7890"), "http://127.0.0.1:7890")
+
+    def test_scheme_list_prefers_http_entry(self):
+        self.assertEqual(
+            self._proxy(1, "socks=127.0.0.1:1080;http=127.0.0.1:7890"),
+            "http://127.0.0.1:7890",
+        )
+
+    def test_unreadable_settings_are_not_a_crash(self):
+        with mock.patch("winreg.OpenKey", side_effect=OSError):
+            self.assertEqual(chromecast_hid_tap_windows._system_proxy(), "")
 
 
 class GattReportDecodeTests(unittest.TestCase):
