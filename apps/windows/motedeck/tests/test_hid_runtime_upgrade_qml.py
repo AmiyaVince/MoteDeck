@@ -239,6 +239,11 @@ if screenshot_dir:
 print(json.dumps({"warnings": [str(warning) for warning in warnings]}))
 window.hide()
 m._shutdown_diagnostics_workers()
+# CI 的 offscreen 环境在解释器退出、销毁 Qt 对象时会偶发访问冲突（退出码
+# 0xC0000005）。结果已经输出，这里直接结束进程，跳过 Qt 的析构清理。
+import sys
+sys.stdout.flush()
+os._exit(0)
 '''
 
 
