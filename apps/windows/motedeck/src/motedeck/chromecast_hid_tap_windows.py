@@ -28,7 +28,11 @@ _TESTED_RVA = 0x12FCC
 # 已验证构建：DLL 的 SHA256 -> 按键回调 RVA。新增适配时在这里加一行即可，
 # 没有登记的构建继续走微软公开 PDB。地址必须来自该构建本身的符号或实测，
 # 不能靠猜，否则可能 hook 到别的函数。
-_KNOWN_BUILD_RVAS = {_TESTED_SHA256: _TESTED_RVA}
+# Windows 11 26H2 的 hidovergatt.dll（文件版本 10.0.26100.1），RVA 来自该构建的公开 PDB。
+_KNOWN_BUILD_RVAS = {
+    _TESTED_SHA256: _TESTED_RVA,
+    "63633289822aa0157adb32e0ec062bf0f3cb31db25bdfc92eb8e39cea0a5475a": 0x18DAC,
+}
 # 微软确认该构建没有发布符号时记住结果，避免同一进程里反复下载同一个 404。
 _PDB_FAILURES = {}
 SYMBOL_REASONS = frozenset({"hid_symbol_unavailable", "hid_symbol_no_public_pdb"})
