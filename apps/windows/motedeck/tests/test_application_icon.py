@@ -58,40 +58,50 @@ class ApplicationIconTests(unittest.TestCase):
             self.assertEqual((image.width(), image.height()), (size, size))
 
     def test_icon_generator_is_idempotent_and_preserves_png_sources(self):
-        application_png = _ICON_DIR / "remote-mic.png"
-        tray_png = _ICON_DIR / "remote-mic-tray.png"
-        before = application_png.read_bytes(), tray_png.read_bytes()
-        result = subprocess.run(
-            [sys.executable, str(_GENERATOR)],
-            cwd=_RC003_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        after = application_png.read_bytes(), tray_png.read_bytes()
-        self.assertEqual(after, before)
-        first_generated = (
-            (_ICON_DIR / "remote-mic.ico").read_bytes(),
-            (_ICON_DIR / "remote-mic-tray.ico").read_bytes(),
-            (_RC003_ROOT / "installer" / "wizard-small.png").read_bytes(),
-        )
-        result = subprocess.run(
-            [sys.executable, str(_GENERATOR)],
-            cwd=_RC003_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(
-            first_generated,
-            (
-                (_ICON_DIR / "remote-mic.ico").read_bytes(),
-                (_ICON_DIR / "remote-mic-tray.ico").read_bytes(),
-                (_RC003_ROOT / "installer" / "wizard-small.png").read_bytes(),
-            ),
-        )
+        # 在临时目录里复制一份生成器和 PNG 源文件再跑：不同机器的 Qt PNG 编码
+        # 可能产生不同字节，直接在仓库里跑会把受版本控制的图标改脏，CI 的
+        # “构建输入未变化”门槛就会失败。
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            icons = root / "src" / "motedeck" / "assets" / "icons"
+            icons.mkdir(parents=True)
+            (root / "build").mkdir()
+            (root / "installer").mkdir()
+            generator = root / "build" / "generate-app-icon.py"
+            generator.write_bytes(_GENERATOR.read_bytes())
+            for name in ("remote-mic.png", "remote-mic-tray.png"):
+                (icons / name).write_bytes((_ICON_DIR / name).read_bytes())
+            sources = (
+                (icons / "remote-mic.png").read_bytes(),
+                (icons / "remote-mic-tray.png").read_bytes(),
+            )
+
+            outputs = []
+            for _ in range(2):
+                result = subprocess.run(
+                    [sys.executable, str(generator)],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                outputs.append(
+                    (
+                        (icons / "remote-mic.ico").read_bytes(),
+                        (icons / "remote-mic-tray.ico").read_bytes(),
+                        (root / "installer" / "wizard-small.png").read_bytes(),
+                    )
+                )
+
+            self.assertEqual(outputs[0], outputs[1])
+            self.assertEqual(
+                (
+                    (icons / "remote-mic.png").read_bytes(),
+                    (icons / "remote-mic-tray.png").read_bytes(),
+                ),
+                sources,
+            )
 
     def test_find_tray_icon_keeps_stopped_state_and_uses_separate_running_source(self):
         self.assertEqual(resources.find_tray_icon("off").name, "remote-mic-stopped.png")
@@ -215,7 +225,9 @@ class ApplicationIconTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn("generate-app-icon.py", local_build)
-        self.assertIn("python build/generate-app-icon.py", ci)
+        # CI 只用仓库里已提交的图标：runner 的 Qt PNG 编码可能与提交字节不同，
+        # 重新生成会把受版本控制的文件改脏，触发“构建输入未变化”门槛。
+        self.assertNotIn("python build/generate-app-icon.py", ci)
 
     def test_development_shortcut_uses_the_shared_ico_directly(self):
         script = (_RC003_ROOT / "build" / "install-dev-shortcut.ps1").read_text(

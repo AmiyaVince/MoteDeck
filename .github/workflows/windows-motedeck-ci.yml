@@ -142,12 +142,6 @@ jobs:
           python -m pip install -r requirements-dev.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Generate shared Windows application icon
-        shell: pwsh
-        run: |
-          python build/generate-app-icon.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       # Fetch every ignored-but-required frozen input before taking the
       # fingerprint that the compile/test/build/package chain must preserve.
       # WinUHid is the one input CI cannot prepare (source-only, needs WDK); it
