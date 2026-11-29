@@ -51,7 +51,15 @@ class CommunityHealthFileTests(unittest.TestCase):
 
 
 class ThirdPartyReleaseGateTests(unittest.TestCase):
-    def _history_blockers(self, commit, *, subject="contribution", patch="", content=""):
+    def _history_blockers(
+        self,
+        commit,
+        *,
+        subject="contribution",
+        patch="",
+        content="",
+        published=(),
+    ):
         script_path = BUILD_ROOT / "check-release-readiness.py"
         namespace = {"__name__": "release_gate_contract", "__file__": str(script_path)}
         exec(compile(script_path.read_text(encoding="utf-8"), str(script_path), "exec"), namespace)
@@ -68,7 +76,10 @@ class ThirdPartyReleaseGateTests(unittest.TestCase):
                 output = content
             return subprocess.CompletedProcess(args, 0, output, "")
 
-        with mock.patch.dict(namespace, {"_run_git": run_git}):
+        with mock.patch.dict(namespace, {
+            "_run_git": run_git,
+            "_published_commit_emails": lambda: set(published),
+        }):
             return namespace["_git_history_blockers"]()
 
     def test_explicitly_approved_contributor_commit_keeps_original_email(self):
@@ -76,6 +87,21 @@ class ThirdPartyReleaseGateTests(unittest.TestCase):
 
     def test_other_commits_with_ordinary_email_are_still_blocked(self):
         self.assertIn("1 commits expose a non-noreply email", self._history_blockers("0" * 40))
+
+    def test_email_already_published_by_a_release_is_not_blocked_again(self):
+        self.assertEqual(
+            self._history_blockers(
+                "0" * 40,
+                published={"author@example.test", "committer@example.test"},
+            ),
+            [],
+        )
+
+    def test_identity_half_published_is_still_blocked(self):
+        self.assertIn(
+            "1 commits expose a non-noreply email",
+            self._history_blockers("0" * 40, published={"author@example.test"}),
+        )
 
     def test_approved_email_does_not_exempt_internal_subjects(self):
         marker = "".join(map(chr, (0x56, 0x69, 0x62, 0x65, 0x50, 0x61, 0x64)))
