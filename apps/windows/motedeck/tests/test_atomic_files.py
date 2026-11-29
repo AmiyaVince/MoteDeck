@@ -90,7 +90,12 @@ class AtomicFilesTests(unittest.TestCase):
                 temporary, target, prepare=lambda path: prepared.append(path)
             )
 
-        self.assertEqual(prepared, [target])
+        # replace_existing 回调拿到的是解析后的真实路径；CI 的临时目录可能是
+        # 8.3 短名（RUNNER~1），直接比较 Path 对象会误报。
+        self.assertEqual(
+            [atomic_files.resolve_real_path(path) for path in prepared],
+            [atomic_files.resolve_real_path(target)],
+        )
 
     def test_resolve_real_path_keeps_missing_file_name(self):
         missing = self.root / "not-created" / "config.json"

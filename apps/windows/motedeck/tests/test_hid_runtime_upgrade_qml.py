@@ -247,6 +247,10 @@ class HidRuntimeUpgradeQmlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as local_app_data:
             env = dict(os.environ)
             env["QT_QPA_PLATFORM"] = "offscreen"
+            # 无显示/无 GPU 的 CI 机器在 offscreen 下用硬件渲染会偶发访问冲突
+            # （0xC0000005）；强制软件渲染只影响这个探针进程。
+            env["QT_QUICK_BACKEND"] = "software"
+            env["QSG_RENDER_LOOP"] = "basic"
             env["LOCALAPPDATA"] = local_app_data
             result = subprocess.run(
                 [sys.executable, "-B", "-c", _PROBE],

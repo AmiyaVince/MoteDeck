@@ -399,6 +399,9 @@ class _AppWiringTestCase(unittest.TestCase):
         # into ConnectionSupervisor instead - never the ambient, never-closed
         # default the old bare _build_app() call left behind.
         self.app, self._loop = _build_app_with_owned_loop(Path(self._tmp.name))
+        # 每个用例结束都取消手势计时器：慢机器上漏掉的重复计时器会在下一个
+        # 用例里触发一次按键注入，造成偶发的“多调用一次”失败。
+        self.addCleanup(self.app._button_gestures.reset)
         # Keyboard auto-repeat is a per-machine setting. Pin it so repeat
         # cadence assertions stay deterministic instead of host-dependent.
         self.app._keyboard_repeat_interval_seconds = 0.065
