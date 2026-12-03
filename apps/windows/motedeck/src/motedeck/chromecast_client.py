@@ -20,6 +20,9 @@ from .chromecast_pipe_windows import Pipe, PipeError, api, inspect_peer, verify_
 
 _MESSAGES = {
     "source_unconfirmed": "还没有核实这只遥控器的信号，请唤醒遥控器后重新启动服务。",
+    "device_not_found": "系统没有给出这台已配对遥控器的蓝牙身份，可能还没连接上；请短按遥控器按键唤醒后重新启动服务，仍失败请导出日志。",
+    "device_ambiguous": "系统同时报告了多台同身份的蓝牙设备，无法唯一确认遥控器；请删除多余的已配对设备后重新启动服务。",
+    "device_open_failed": "系统未能打开这台遥控器的蓝牙设备对象；请重新配对后重试，仍失败请导出日志。",
     "unsupported_layout": "这只 Chromecast 的报告格式尚未验证，本次没有接收按键。",
     "input_interface_unavailable": "Windows 尚未提供谷歌遥控器的按键接口，请短按遥控器方向键后重新启动服务；仍失败请导出日志。",
     "input_identity_unconfirmed": "未找到属于所选谷歌遥控器的按键接口，请导出日志核查设备身份。",

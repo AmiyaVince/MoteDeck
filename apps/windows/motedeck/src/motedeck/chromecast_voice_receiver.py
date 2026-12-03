@@ -11,10 +11,11 @@ from . import config
 from .chromecast_voice import Recording, GET_CAPABILITIES, CAPABILITIES_TIMEOUT, TAP_MAX_SECONDS, supported_capabilities
 
 # 冷启动时遥控器可能还在睡，Windows 要先把它唤醒才能完成 GATT 服务发现；
-# 首次只等 5 秒就判死会让整个会话都用不了语音。失败后按下面的间隔退避
-# 重试，每次探测超时逐次放宽（最后五次都是 15 秒），成功即停。
-VOICE_OPEN_RETRY_DELAYS = (2, 10, 30, 120, 300)
-VOICE_OPEN_ATTEMPT_TIMEOUTS = (5, 15, 15, 15, 15, 15)
+# 首次只等 5 秒就判死会让整个会话都用不了语音。失败后按下面的间隔换一个
+# 全新的蓝牙设备对象重试（开机时拿到的那半连接对象重试再久也连不上），
+# 单轮约 80 秒；仍失败则由接收进程整栈重建再试。
+VOICE_OPEN_RETRY_DELAYS = (2, 5, 10, 20)
+VOICE_OPEN_ATTEMPT_TIMEOUTS = (5, 10, 10, 10, 10)
 # 设备明确答复“不支持”这类结果与链路状态无关，重试不会变好。
 _DETERMINISTIC_VOICE_FAILURES = frozenset({"unsupported_voice_capabilities"})
 
@@ -29,6 +30,8 @@ class VoiceReceiver:
         self.queue = deque()
         self.pending = None
         self.available = False
+        # 布线/能力不支持这类失败换设备对象也没用，接收进程不该为它整栈重建。
+        self.deterministic_failure = False
         self.stopping = False
         self.pipe_failed = False
         self.detect_only = detect_only
@@ -83,6 +86,7 @@ class VoiceReceiver:
 
     async def open(self):
         self.available = False
+        self.deterministic_failure = False
         attempts = len(VOICE_OPEN_ATTEMPT_TIMEOUTS)
         for index in range(attempts):
             if self.stopping:
@@ -101,10 +105,12 @@ class VoiceReceiver:
             except Exception as error:
                 self.available = False
                 self._record_attempt()
-                if index + 1 < attempts and self._retryable(error):
+                retryable = self._retryable(error)
+                if index + 1 < attempts and retryable:
                     await self._reset_failed_attempt()
                     await asyncio.sleep(VOICE_OPEN_RETRY_DELAYS[index])
                     continue
+                self.deterministic_failure = not retryable
                 break
             self._record_attempt()
             break

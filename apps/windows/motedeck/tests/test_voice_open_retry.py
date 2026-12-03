@@ -92,7 +92,7 @@ class VoiceOpenRetryTests(unittest.TestCase):
         asyncio.run(receiver.open())
 
         self.assertTrue(receiver.available)
-        self.assertEqual(device.calls, [(False, 5), (False, 15), (False, 15)])
+        self.assertEqual(device.calls, [(False, 5), (False, 10), (False, 10)])
         self.assertEqual(device.resets, 2)
         self.assertEqual(recorder.stages().count("voice_open_begin"), 3)
         self.assertEqual(recorder.stages()[-1], "voice_ready")
@@ -107,9 +107,9 @@ class VoiceOpenRetryTests(unittest.TestCase):
         asyncio.run(receiver.open())
 
         self.assertFalse(receiver.available)
-        self.assertEqual(len(device.calls), 6)
-        self.assertEqual([timeout for _, timeout in device.calls], [5, 15, 15, 15, 15, 15])
-        self.assertEqual(device.resets, 5)
+        self.assertEqual(len(device.calls), 5)
+        self.assertEqual([timeout for _, timeout in device.calls], [5, 10, 10, 10, 10])
+        self.assertEqual(device.resets, 4)
         self.assertEqual(recorder.stages()[-1], "voice_unavailable")
         self.assertIn(("available", 0, "unavailable"), [event[:3] for event in recorder.events])
 

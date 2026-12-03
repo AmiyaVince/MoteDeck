@@ -26,6 +26,7 @@ HEARTBEAT_TIMEOUT = 10.0
 _BUTTONS = frozenset(remote_layout.CHROMECAST_REPORT_CODES)
 _BASE = frozenset({"version", "entity", "generation", "token", "seq", "type"})
 _REASONS = frozenset({"source_unconfirmed", "unsupported_layout", "radio_ambiguous",
+    "device_not_found", "device_ambiguous", "device_open_failed",
     "input_interface_unavailable", "input_identity_unconfirmed",
     "permission_required", "sensitive_logging_disabled", "sensitive_logging_enable_failed", "configured", "capture_lost", "capture_failed",
     "peer_lost", "stopped", "connection_changed", "input_payload_unavailable",

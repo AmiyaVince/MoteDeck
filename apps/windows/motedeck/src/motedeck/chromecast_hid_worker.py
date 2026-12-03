@@ -23,6 +23,8 @@ RECOVERABLE_REASONS = frozenset({
     "capture_failed", "radio_ambiguous",
 })
 _RETRY_DELAYS = (1.0, 2.0, 5.0, 10.0)
+# 语音发现失败且不是布线/能力问题时，整栈重建后重新尝试的次数上限。
+VOICE_RECOVERY_LIMIT = 2
 
 
 def retry_delay(attempt):
@@ -118,6 +120,7 @@ async def receive(identity, parent, pipe):
             return 0
 
         tries = 0
+        voice_recoveries = 0
         while True:
             tries += 1
             device = tap = receiver = voice = voice_open = initialize = tap_start = None
@@ -237,6 +240,15 @@ async def receive(identity, parent, pipe):
                         if voice_open.done():
                             await voice_open
                             await voice.tick()
+                            if voice.available:
+                                voice_recoveries = 0
+                            elif (not voice.stopping
+                                  and not voice.deterministic_failure
+                                  and voice_recoveries < VOICE_RECOVERY_LIMIT):
+                                # 开机时蓝牙栈可能还没就绪，拿到的设备对象是半连接
+                                # 状态；重试再久也连不上，换一套接收栈重来一次。
+                                voice_recoveries += 1
+                                raise PipeError("capture_failed")
                     observation.flush()
                     await asyncio.sleep(.05)
                 break
