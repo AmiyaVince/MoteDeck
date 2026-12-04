@@ -124,7 +124,13 @@ class SelectedDevice:
         if not selected:
             raise PipeError("device_not_found")
         if len(selected) != 1:
-            raise PipeError("device_ambiguous")
+            # 双模遥控器会被 Windows 同时枚举成经典蓝牙和 BLE 两条 AEP，
+            # 两者共享同一个 ContainerId；语音走 BLE GATT，优先取 BLE 那条。
+            ble_only = {key: item for key, item in selected.items()
+                        if key.lower().startswith("bluetoothle#")}
+            if len(ble_only) != 1:
+                raise PipeError("device_ambiguous")
+            selected = ble_only
         info = next(iter(selected.values()))
         name = (info.name or "").strip().casefold()
         # Win10 上休眠的 BLE 设备经常读不到名字；身份已由 ContainerId 唯一确认，

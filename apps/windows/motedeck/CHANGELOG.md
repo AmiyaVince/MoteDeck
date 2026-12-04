@@ -1,7 +1,7 @@
 # Changelog — MoteDeck RC003 (Windows)
 
 候选阶段使用持续递增的 `candidate.N` 测试序号。内部构建版本号唯一来源是
-`src/motedeck/VERSION`（当前 `0.4.3`），程序、冻结构建和
+`src/motedeck/VERSION`（当前 `0.4.4`），程序、冻结构建和
 包装都读取该文件。新发布 tag 为 `v<VERSION>`，历史 tag 与包名保持原样。
 
 正式版把最终采用的候选序号放在最后一位：采用 `candidate.30` 时发布为 `v1.0.30`，
@@ -9,6 +9,10 @@
 正式发布附件为未签名安装包 `MoteDeckSetup-<版本号>-unsigned.exe`、`SHA256SUMS.txt`
 和带版本号的插件包 `MoteDeck2Vokie-<插件版本号>.zip`（应用内下载按钮会从发布列表
 解析最新的带版本号资产，解析失败回退固定文件名链接）。
+
+## [0.4.4] — 2026-12-04（修复双模遥控器被识别为多台同身份设备）
+
+- 修复 Issue #96 的 `device_ambiguous`：同一只双模遥控器会被 Windows 同时枚举成经典蓝牙和 BLE 两条记录，两者共享同一个 ContainerId，导致身份确认时被判定为「多台同身份设备」。现在命中多条记录时优先选择 BLE 记录（语音 GATT 只存在于 BLE 上），过滤后仍不唯一才报错。
 
 ## [0.4.3] — 2026-12-03（谷歌遥控器开机恢复与 Windows 10 连接修复）
 
