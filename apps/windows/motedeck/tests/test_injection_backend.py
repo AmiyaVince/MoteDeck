@@ -1132,6 +1132,20 @@ class BackendDispatchTests(unittest.TestCase):
             ],
         )
 
+    def test_winuhid_backend_ignores_an_unset_voice_shortcut(self):
+        # An unset voice slot resolves to no tokens.  The host protocol rejects
+        # an empty token list, so the backend must treat it as a no-op instead
+        # of poisoning the voice runtime with an unavailable-backend error.
+        backend = injection_backend.WinUHidBackend()
+        with mock.patch.object(
+            injection_backend.winuhid_host_windows, "ensure_host"
+        ) as ensure_host:
+            backend.key_down(())
+            backend.key_up(())
+            backend.key_repeat(())
+            backend.key_tap(())
+        ensure_host.assert_not_called()
+
     def test_winuhid_backend_never_launches_the_host_without_the_driver(self):
         # A missing driver used to launch the elevated host on every press, so
         # each key press raised another UAC prompt.
