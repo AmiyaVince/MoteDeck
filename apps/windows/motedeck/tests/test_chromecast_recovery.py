@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 from motedeck import chromecast_hid_source, chromecast_hid_tap_windows, chromecast_hid_worker
+from motedeck import chromecast_device_windows, remote_selection
 from motedeck.chromecast_buttons import empty_stop_details
 from motedeck.chromecast_channel import Channel, DIAGNOSTIC_REASONS, SessionIdentity
 from motedeck.chromecast_client import message
@@ -20,7 +21,8 @@ class RecoveryPolicyTests(unittest.TestCase):
     def test_transient_hid_failures_are_recoverable(self):
         for reason in ("hid_host_detached", "hid_callback_failed", "hid_queue_overflow",
                        "hid_capture_failed", "hid_source_unconfirmed", "capture_lost",
-                       "capture_failed", "radio_ambiguous"):
+                       "capture_failed", "radio_ambiguous", "device_not_found",
+                       "device_open_failed"):
             with self.subTest(reason=reason):
                 self.assertIn(reason, chromecast_hid_worker.RECOVERABLE_REASONS)
                 self.assertIn(reason, DIAGNOSTIC_REASONS)
@@ -166,6 +168,90 @@ class DeviceCleanupToleranceTests(unittest.IsolatedAsyncioTestCase):
         selected.device = mock.Mock()
         selected.device.close.side_effect = RuntimeError("gone")
         selected.close()  # 不抛异常即通过
+
+
+class DeviceRecordSelectionTests(unittest.IsolatedAsyncioTestCase):
+    CONTAINER = "container-1"
+
+    def _info(self, ident, name="Chromecast Remote", container=None):
+        info = mock.Mock()
+        info.id = ident
+        info.name = name
+        info.properties = {"System.Devices.Aep.ContainerId": container or self.CONTAINER}
+        return info
+
+    def _records(self, infos):
+        key = lambda info: info.properties["System.Devices.Aep.ContainerId"]
+        with mock.patch.object(remote_selection, "candidate_key", side_effect=key):
+            return chromecast_device_windows._matching_records(infos, self.CONTAINER)
+
+    def test_every_record_of_one_container_is_kept(self):
+        records = self._records([
+            self._info("BluetoothLE#A"),
+            self._info("BluetoothLE#B"),
+        ])
+        self.assertEqual([ident for ident, _ in records], ["BluetoothLE#A", "BluetoothLE#B"])
+
+    def test_duplicate_record_ids_and_other_containers_are_dropped(self):
+        records = self._records([
+            self._info("BluetoothLE#A"),
+            self._info("BluetoothLE#A"),
+            self._info("BluetoothLE#Z", container="container-2"),
+        ])
+        self.assertEqual([ident for ident, _ in records], ["BluetoothLE#A"])
+
+    def test_ble_records_win_over_classic_records(self):
+        candidates = chromecast_device_windows._candidate_records([
+            ("BTHENUM#Classic", self._info("BTHENUM#Classic")),
+            ("BluetoothLE#A", self._info("BluetoothLE#A")),
+        ])
+        self.assertEqual([ident for ident, _ in candidates], ["BluetoothLE#A"])
+
+    def test_wrong_named_record_does_not_hide_unnamed_record(self):
+        candidates = chromecast_device_windows._candidate_records([
+            ("BluetoothLE#A", self._info("BluetoothLE#A", name="Other Device")),
+            ("BluetoothLE#B", self._info("BluetoothLE#B", name="")),
+        ])
+        self.assertEqual([ident for ident, _ in candidates], ["BluetoothLE#B"])
+
+    def test_all_wrong_names_are_still_rejected(self):
+        candidates = chromecast_device_windows._candidate_records([
+            ("BluetoothLE#A", self._info("BluetoothLE#A", name="Other Device")),
+        ])
+        self.assertEqual(candidates, [])
+
+    async def test_open_first_skips_unusable_records(self):
+        def device(device_id):
+            item = mock.Mock()
+            item.device_id = device_id
+            return item
+
+        mismatched = device("BluetoothLE#Unexpected")
+        matched = device("BluetoothLE#C")
+        open_device = mock.AsyncMock(side_effect=[
+            OSError("gone"),
+            None,
+            mismatched,
+            matched,
+        ])
+        ident, opened = await chromecast_device_windows._open_first([
+            ("BluetoothLE#A", self._info("BluetoothLE#A")),
+            ("BluetoothLE#B", self._info("BluetoothLE#B")),
+            ("BluetoothLE#Other", self._info("BluetoothLE#Other")),
+            ("BluetoothLE#C", self._info("BluetoothLE#C")),
+        ], open_device)
+        self.assertEqual(ident, "BluetoothLE#C")
+        self.assertIs(opened, matched)
+        mismatched.close.assert_called_once()
+
+    async def test_open_first_reports_failure_without_a_matching_device(self):
+        open_device = mock.AsyncMock(side_effect=[None, OSError("gone")])
+        ident, opened = await chromecast_device_windows._open_first([
+            ("BluetoothLE#A", self._info("BluetoothLE#A")),
+            ("BluetoothLE#B", self._info("BluetoothLE#B")),
+        ], open_device)
+        self.assertIsNone(ident)
+        self.assertIsNone(opened)
 
 
 if __name__ == "__main__":

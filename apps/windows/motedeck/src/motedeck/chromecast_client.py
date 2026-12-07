@@ -53,7 +53,7 @@ def message(reason):
 
 class Client:
     def __init__(self, entity, *, mode, on_edge, on_lost=None, on_voice=None, on_reopen=None,
-                 trace_enabled=None):
+                 trace_enabled=None, winuhid_generation=None):
         if mode not in ("detect", "run", "setup") or (mode == "setup" and on_voice is not None):
             raise ValueError("invalid_mode")
         self.identity = SessionIdentity.create(entity)
@@ -62,6 +62,7 @@ class Client:
         self.on_voice = on_voice
         self.on_reopen = on_reopen
         self._trace_enabled = trace_enabled
+        self._winuhid_generation = winuhid_generation
         self._voice_commands = queue.Queue(maxsize=32)
         self.cancel, self.finished, self.ready = threading.Event(), threading.Event(), threading.Event()
         self.thread = None
@@ -125,7 +126,11 @@ class Client:
         deadline = time.monotonic() + 40
         if self.mode == "setup":
             while not self.finished.wait(.02):
-                if time.monotonic() >= deadline or (cancel_event and cancel_event.is_set()):
+                now = time.monotonic()
+                if self._launch_pending:
+                    # 用户还在 UAC 窗口上确认授权：不能按启动超时取消。
+                    deadline = now + 40
+                if now >= deadline or (cancel_event and cancel_event.is_set()):
                     self.stop()
                     raise RuntimeError(message(self.reason))
             if (self.reason != "configured" or not self.cleanup_confirmed or not self.exit_succeeded
@@ -136,7 +141,11 @@ class Client:
                 raise RuntimeError(message(self.reason))
             return
         while not self.ready.wait(.02):
-            if self.finished.is_set() or time.monotonic() >= deadline or (cancel_event and cancel_event.is_set()):
+            now = time.monotonic()
+            if self._launch_pending:
+                # 用户还在 UAC 窗口上确认授权：不能按启动超时取消。
+                deadline = now + 40
+            if self.finished.is_set() or now >= deadline or (cancel_event and cancel_event.is_set()):
                 self.stop()
                 raise RuntimeError(message(self.reason))
         if self.finished.is_set() or self.cancel.is_set() or (cancel_event and cancel_event.is_set()):
@@ -233,7 +242,7 @@ class Client:
             # without waiting for this thread.
             self._launch_pending = True
             try:
-                child = launch_worker(self.identity, parent)
+                child = launch_worker(self.identity, parent, self._winuhid_generation or "")
             finally:
                 self._launch_pending = False
             kernel, _ = api()
@@ -316,8 +325,14 @@ class Client:
                                 "capture_length_match",
                             )))
                     elif event["type"] == "voice":
-                        if not -.1 <= time.monotonic() - event["time"] <= 1:
-                            raise PipeError("capture_lost")
+                        age = time.monotonic() - event["time"]
+                        if not -.1 <= age <= 1:
+                            # 高负载时语音事件会排队，晚到的 PCM/状态事件丢掉即可，
+                            # 不能因为一条迟到事件把整个接收服务停掉。
+                            logging.getLogger("motedeck").warning(
+                                "Chromecast dropped stale voice event: event=%s age_ms=%s",
+                                event["event"], int(age * 1000))
+                            continue
                         if event["event"] == "probe":
                             logging.getLogger("motedeck").info("Chromecast voice receive %s", event["data"])
                         if event["event"] == "lifecycle":

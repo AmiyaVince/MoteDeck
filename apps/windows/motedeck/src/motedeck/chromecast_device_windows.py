@@ -2,6 +2,7 @@
 from __future__ import annotations
 import asyncio
 import hashlib
+import logging
 import queue
 import re
 import threading
@@ -11,6 +12,9 @@ import uuid
 from . import raw_input_windows, remote_selection
 from .chromecast_pipe_windows import PipeError
 from .chromecast_voice import GET_CAPABILITIES
+
+_LOGGER = logging.getLogger("motedeck")
+_EXPECTED_NAME = "chromecast remote"
 
 # Observed model/revision contract, NOT a default for arbitrary Chromecast
 # firmware. Both PnP identity and the live nonce proof must succeed each run.
@@ -49,6 +53,54 @@ def input_handle(entity, *, enumerate_paths=None, resolve=None):
     if len(matches) != 1 or not matches <= _VERIFIED_INPUT_HANDLES.keys():
         raise PipeError("unsupported_layout")
     return _VERIFIED_INPUT_HANDLES[matches.pop()]
+
+
+def _matching_records(infos, entity):
+    """Collect every AEP of the selected ContainerId.
+
+    Some drivers expose one physical remote as several AEP records; they all
+    hash to the same entity, so the record count must not be read as the
+    device count.
+    """
+    records = []
+    seen = set()
+    for info in infos:
+        try:
+            if remote_selection.candidate_key(info) != entity:
+                continue
+        except remote_selection.SelectionError:
+            continue
+        ident = str(info.id)
+        if ident not in seen:
+            seen.add(ident)
+            records.append((ident, info))
+    return records
+
+
+def _candidate_records(records):
+    """Prefer BLE records (voice GATT lives there) and drop other-named ones.
+
+    A derived record can carry an unrelated driver name; skip it instead of
+    rejecting the whole physical device, but still fail when every record has
+    a wrong non-empty name.
+    """
+    ble = [item for item in records if item[0].lower().startswith("bluetoothle#")]
+    return [(ident, info) for ident, info in (ble or records)
+            if (info.name or "").strip().casefold() in ("", _EXPECTED_NAME)]
+
+
+async def _open_first(records, open_device):
+    """Open candidates in order and keep the first device that really matches."""
+    for ident, info in records:
+        try:
+            device = await open_device(info.id)
+        except OSError:
+            device = None
+        if device is not None and device.device_id.strip().casefold() == ident.strip().casefold():
+            return ident, device
+        if device is not None:
+            device.close()
+    return None, None
 
 
 class SelectedDevice:
@@ -114,37 +166,24 @@ class SelectedDevice:
         self.radio = hashlib.sha256(b"RemoteMic radio v1\0" + next(iter(self.ids)).encode("utf-8")).hexdigest()
         selector = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
         infos = await DeviceInformation.find_all_async_aqs_filter_and_additional_properties(selector, ["System.Devices.Aep.ContainerId"])
-        selected = {}
-        for info in infos:
-            try:
-                if remote_selection.candidate_key(info) == self.entity:
-                    selected.setdefault(str(info.id), info)
-            except remote_selection.SelectionError:
-                continue
-        if not selected:
+        records = _matching_records(infos, self.entity)
+        if not records:
             raise PipeError("device_not_found")
-        if len(selected) != 1:
-            # 双模遥控器会被 Windows 同时枚举成经典蓝牙和 BLE 两条 AEP，
-            # 两者共享同一个 ContainerId；语音走 BLE GATT，优先取 BLE 那条。
-            ble_only = {key: item for key, item in selected.items()
-                        if key.lower().startswith("bluetoothle#")}
-            if len(ble_only) != 1:
-                raise PipeError("device_ambiguous")
-            selected = ble_only
-        info = next(iter(selected.values()))
-        name = (info.name or "").strip().casefold()
-        # Win10 上休眠的 BLE 设备经常读不到名字；身份已由 ContainerId 唯一确认，
-        # 名字为空不再判失败，只有明确是别的名字才拒绝。
-        if name and name != "chromecast remote":
+        ble_count = sum(1 for ident, _ in records if ident.lower().startswith("bluetoothle#"))
+        # 日志只记条数，不记设备 id（里面含蓝牙地址）。
+        _LOGGER.info("Chromecast device records: matched=%d ble=%d", len(records), ble_count)
+        # 双模遥控器会被 Windows 同时枚举成经典蓝牙和 BLE 记录，部分驱动还会
+        # 把同一台设备的 BLE 拆成多条；身份已由 ContainerId 唯一确认，逐条尝试打开即可。
+        candidates = _candidate_records(records)
+        if not candidates:
             raise PipeError("source_unconfirmed")
         if require_input:
             self.attribute = await self._resolve_input()
-        self.device = await BluetoothLEDevice.from_id_async(info.id)
-        if self.device is None:
+        ident, device = await _open_first(candidates, BluetoothLEDevice.from_id_async)
+        if device is None:
             raise PipeError("device_open_failed")
-        if self.device.device_id.strip().casefold() != str(info.id).strip().casefold():
-            raise PipeError("device_open_failed")
-        self.device_id = str(info.id)
+        self.device = device
+        self.device_id = ident
         if self.changed.is_set():
             raise PipeError("radio_ambiguous")
 
