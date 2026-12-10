@@ -122,6 +122,15 @@ class GattReportDecodeTests(unittest.TestCase):
     def test_report_id_prefix_from_downstream_copy(self):
         self.assertEqual(decode_report(bytes([0x02, 0xE9, 0x00])), bytes([0x0C]) + bytes(7))
 
+    def test_two_byte_direct_key_code_maps_to_same_code(self):
+        # 第三方固件直接报 [code, 0x00]，与消费类 usage 不重叠。
+        self.assertEqual(decode_report(bytes([0x07, 0x00])), bytes([0x07]) + bytes(7))
+        self.assertEqual(decode_report(bytes([0x0B, 0x00])), bytes([0x0B]) + bytes(7))
+        self.assertEqual(decode_report(bytes([0x11, 0x00])), bytes([0x11]) + bytes(7))
+
+    def test_direct_key_report_id_prefix(self):
+        self.assertEqual(decode_report(bytes([0x01, 0x07, 0x00])), bytes([0x07]) + bytes(7))
+
 
 class HidSourceFallbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_symbol_failure_switches_to_gatt(self):
@@ -219,6 +228,12 @@ class DeviceRecordSelectionTests(unittest.IsolatedAsyncioTestCase):
             ("BluetoothLE#A", self._info("BluetoothLE#A", name="Other Device")),
         ])
         self.assertEqual(candidates, [])
+
+    def test_google_tv_remote_broadcast_name_is_accepted(self):
+        candidates = chromecast_device_windows._candidate_records([
+            ("BluetoothLE#A", self._info("BluetoothLE#A", name="Google TV Remote")),
+        ])
+        self.assertEqual([ident for ident, _ in candidates], ["BluetoothLE#A"])
 
     async def test_open_first_skips_unusable_records(self):
         def device(device_id):

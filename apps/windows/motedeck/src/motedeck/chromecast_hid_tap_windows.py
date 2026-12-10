@@ -313,6 +313,7 @@ _SCRIPT = r"""
 const expectedPath = __PATH__;
 const expectedAddress = __ADDRESS__;
 const consumerCodes = __CONSUMER_CODES__;
+const directCodes = __DIRECT_CODES__;
 const module = Process.findModuleByName("microsoft.bluetooth.profiles.hidovergatt.dll");
 if (module === null || module.path.toLowerCase().replace(/\\/g, "/") !== expectedPath)
   throw new Error("module_mismatch");
@@ -356,9 +357,13 @@ function report(buffer) {
     const bytes = new Uint8Array(bytesOut.readPointer().readByteArray(size));
     if (size === 2) {
       // GATT omits the 0x02 report ID added by the downstream Windows copy.
-      // Normalize only known Consumer usages from the selected adapter.
+      // Normalize known Consumer usages from the selected adapter.
       const usage = bytes[0] | (bytes[1] << 8);
-      const code = usage === 0 ? 0 : consumerCodes[usage];
+      let code = usage === 0 ? 0 : consumerCodes[usage];
+      // Third-party firmware also reports ordinary buttons as 2-byte direct
+      // codes [code, 0x00]; those do not overlap any Consumer usage.
+      if (code === undefined && bytes[1] === 0 && directCodes.indexOf(bytes[0]) >= 0)
+        code = bytes[0];
       if (code === undefined) return null;
       return new Uint8Array([code, 0, 0, 0, 0, 0, 0, 0]);
     }
@@ -417,7 +422,9 @@ class HidTap:
                  .replace("__CONSUMER_CODES__", json.dumps({
                      usage: remote_layout.CHROMECAST_REPORT_CODES[key]
                      for key, usage in remote_layout.CHROMECAST_CONSUMER_USAGES.items()
-                 })))
+                 }))
+                 .replace("__DIRECT_CODES__", json.dumps(
+                     sorted(set(remote_layout.CHROMECAST_REPORT_CODES.values())))))
         self.pid, self.address = pid, address
         try:
             self.session = frida.attach(pid)

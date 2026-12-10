@@ -26,6 +26,9 @@ TAP_MAX_SECONDS = .35
 # below implements v1.0, 16-kHz ADPCM and physical hold-to-talk streams only.
 GET_CAPABILITIES = bytes((0x0a, 1, 0, 0, 2, 3))
 CAPABILITIES_TIMEOUT = 3.0
+# 部分第三方 G9N9N 固件不回 GET_CAPABILITIES，但按住语音键会直接推标准 v1.0
+# 16 kHz ADPCM（240 字节/帧）音频流；等不到回包时按这套标准能力继续。
+FALLBACK_CAPABILITIES = bytes((0x0b, 1, 0, 0x02, 3, 0x00, 0xf0, 0, 0))
 
 
 def supported_capabilities(payload):

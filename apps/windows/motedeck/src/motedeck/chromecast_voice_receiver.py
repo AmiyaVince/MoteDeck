@@ -8,7 +8,8 @@ import asyncio
 from collections import deque
 import time
 from . import config
-from .chromecast_voice import Recording, GET_CAPABILITIES, CAPABILITIES_TIMEOUT, TAP_MAX_SECONDS, supported_capabilities
+from .chromecast_voice import (Recording, GET_CAPABILITIES, CAPABILITIES_TIMEOUT,
+                              FALLBACK_CAPABILITIES, TAP_MAX_SECONDS, supported_capabilities)
 
 # 冷启动时遥控器可能还在睡，Windows 要先把它唤醒才能完成 GATT 服务发现；
 # 首次只等 5 秒就判死会让整个会话都用不了语音。失败后按下面的间隔换一个
@@ -66,8 +67,10 @@ class VoiceReceiver:
             try:
                 await asyncio.wait_for(self._caps_event.wait(), CAPABILITIES_TIMEOUT)
             except TimeoutError:
-                self._stage("voice_caps_timeout")
-                raise
+                # 该固件不回 CAPS，但会直接按标准 v1.0 推流；继续走标准能力，
+                # 不要把语音判成不可用。
+                self.capabilities = FALLBACK_CAPABILITIES
+                self._stage("voice_caps_timeout_fallback")
             if not supported_capabilities(self.capabilities):
                 self._stage("voice_caps_unsupported")
                 raise ValueError("unsupported_voice_capabilities")

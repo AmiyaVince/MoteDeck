@@ -14,7 +14,7 @@ from .chromecast_pipe_windows import PipeError
 from .chromecast_voice import GET_CAPABILITIES
 
 _LOGGER = logging.getLogger("motedeck")
-_EXPECTED_NAME = "chromecast remote"
+_EXPECTED_NAMES = frozenset({"chromecast remote", "google tv remote"})
 
 # Observed model/revision contract, NOT a default for arbitrary Chromecast
 # firmware. Both PnP identity and the live nonce proof must succeed each run.
@@ -86,7 +86,7 @@ def _candidate_records(records):
     """
     ble = [item for item in records if item[0].lower().startswith("bluetoothle#")]
     return [(ident, info) for ident, info in (ble or records)
-            if (info.name or "").strip().casefold() in ("", _EXPECTED_NAME)]
+            if (info.name or "").strip().casefold() in ("", *_EXPECTED_NAMES)]
 
 
 async def _open_first(records, open_device):
