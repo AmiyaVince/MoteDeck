@@ -1,14 +1,113 @@
+# MoteDeck 便携版 · 个人 Fork
+
+> [!IMPORTANT]
+> **这不是官方仓库。** 这里是 [HZDavy/MoteDeck](https://github.com/HZDavy/MoteDeck) 的个人修改版，
+> 只做了一件事：把它改成**真正的便携版**——配置、按键映射、日志、缓存全部写在程序目录里，
+> 整个文件夹拷到 U 盘或另一台电脑就能接着用，不在 `%LOCALAPPDATA%` 留下任何东西。
+> 功能说明、安装包与问题反馈请前往[上游仓库](https://github.com/HZDavy/MoteDeck)。
+
 <p align="center">
   <img src="./assets/readme/hero.svg" width="100%" alt="MoteDeck：把电视遥控器变成 Windows 的快捷键和麦克风">
 </p>
 
 <p align="center">
-  <a href="https://hzdavy.github.io/MoteDeck/"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-hzdavy.github.io%2FMoteDeck-111111?style=flat-square&logo=githubpages&logoColor=FFFFFF" alt="官网"></a>
-  <a href="https://github.com/HZDavy/MoteDeck/releases/latest"><img src="https://img.shields.io/github/v/release/HZDavy/MoteDeck?style=flat-square&label=release&color=111111&labelColor=55534F" alt="最新版本"></a>
-  <a href="https://github.com/HZDavy/MoteDeck/releases"><img src="https://img.shields.io/github/downloads/HZDavy/MoteDeck/total?style=flat-square&label=%E4%B8%8B%E8%BD%BD&color=111111&labelColor=55534F" alt="下载量"></a>
+  <img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.4.5%20%E4%BE%BF%E6%90%BA%E7%89%88-111111?style=flat-square&labelColor=55534F" alt="版本">
+  <a href="https://github.com/HZDavy/MoteDeck"><img src="https://img.shields.io/badge/%E4%B8%8A%E6%B8%B8-HZDavy%2FMoteDeck-111111?style=flat-square&labelColor=55534F" alt="上游"></a>
   <img src="https://img.shields.io/badge/Windows%2010%2F11-x64-111111?style=flat-square&labelColor=55534F" alt="平台">
-  <a href="LICENSE.md"><img src="https://img.shields.io/github/license/HZDavy/MoteDeck?style=flat-square&label=license&color=111111&labelColor=55534F" alt="许可"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-GPL--3.0-111111?style=flat-square&labelColor=55534F" alt="许可"></a>
 </p>
+
+## 这个版本改了什么
+
+官方版把配置、日志、更新缓存写在 `%LOCALAPPDATA%\MoteDeck`，程序装到哪个盘都会往 C 盘用户目录拉数据。本仓库把它改成**所有可写数据都跟着程序目录走**：
+
+| 内容 | 上游官方版 | 本便携版 |
+| --- | --- | --- |
+| 配置 `config.json` | `%LOCALAPPDATA%\MoteDeck` | `<程序目录>\data\` |
+| 按键映射 `key_bindings.json` | 同上 | `data\` |
+| 运行日志 / 驱动安装日志 | 同上 | `data\logs\` |
+| 更新包缓存 | 同上 | `data\updates\` |
+| 遥控器符号缓存 | 同上 | `data\hid-symbols\` |
+| Qt QML / RHI 缓存 | `...\MoteDeck\cache` | 关闭，不落盘 |
+| 主题设置 `ui.ini` | `...\MoteDeck\ui.ini` | `data\ui.ini` |
+
+效果就是：**解压即用，删掉即净**。没有安装程序，没有注册表项，没有开机自启；换台电脑或者换个盘符，配置和按键映射都还在。
+
+需要第二套配置（比如临时试参数）时，用环境变量另指一个数据根：
+
+```powershell
+$env:MOTEDECK_DATA_ROOT = "D:\somewhere\other-profile"
+.\MoteDeck.exe
+```
+
+## 目录结构
+
+```
+MoteDeck-Portable\
+├── MoteDeck.exe        主程序
+├── app\                运行时依赖（Qt / Python / 原生模块），不要单独移动
+├── docs\               使用说明、许可与来源资料
+└── data\               第一次运行后生成，全部个人数据都在这里
+```
+
+## 下载与使用
+
+本仓库不发布 Release，便携包请自行构建（见下一节），或直接把构建好的整个目录复制走。
+
+- 程序未签名，首次运行 Windows SmartScreen 可能拦截：更多信息 → 仍要运行。
+- 它与官方安装版共用同一个单实例锁，同一个 Windows 登录会话里只能有一个在跑。
+
+## 从源码构建便携版
+
+需要 Windows x64 + Python 3.12。
+
+```powershell
+cd apps\windows\motedeck
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller==6.21.0
+
+# 可选：把哈希校验过的第三方资产放到构建位置（缺 Frida Gadget 会直接拒绝构建）
+#   build\third_party\VBCABLE_Driver_Pack45.zip
+#   build\third_party\winuhid\
+#   build\third_party\interception\
+#   src\motedeck\frida_assets\frida-gadget-17.15.3-windows-x86_64.dll.xz
+
+.\.venv\Scripts\python.exe -m PyInstaller build\MoteDeck.spec --distpath dist --workpath build\pyinstaller-work --noconfirm
+```
+
+产物在 `dist\MoteDeck\`：`MoteDeck.exe` + `app\`，再自己加一个 `docs\` 就是完整的便携目录。首次运行会自动生成 `data\`。
+
+> 上游的 `build-candidate.ps1` 会额外跑 Cython 编译和整套测试；只想要便携包的话，直接调 PyInstaller 就够了（spec 在没有 `native-build.json` 时按纯 Python 打包）。
+
+## 与上游同步
+
+```powershell
+git remote add upstream https://github.com/HZDavy/MoteDeck.git   # 只需一次
+git fetch upstream
+git merge upstream/main
+```
+
+上游如果也改了数据根目录相关的代码（`config.py`、`qt_settings_app.py`、`Tokens.qml`），合并时留意下面列出的那几处。
+
+## GPL-3.0 §5(a) 修改声明
+
+本仓库是 [HZDavy/MoteDeck](https://github.com/HZDavy/MoteDeck)（其本身基于 [`nijez/open-voice-bridge`](https://github.com/nijez/open-voice-bridge)）的修改版本，依据 GPL-3.0 分发。相对上游 0.4.5 的改动集中在下列文件：
+
+- `apps/windows/motedeck/src/motedeck/config.py` —— 新增 `portable_data_root()`，冻结运行时数据根改为 `<程序目录>\data`
+- `apps/windows/motedeck/src/motedeck/qt_settings_app.py` —— 关闭 Qt 的 QML / RHI 磁盘缓存，注入 `settingsConfigDirectory`
+- `apps/windows/motedeck/src/motedeck/qml/Tokens.qml` —— 主题设置 `ui.ini` 跟数据根走
+- `apps/windows/motedeck/src/motedeck/element_navigation_control_windows.py` —— 导航状态文件跟数据根走
+- `apps/windows/motedeck/src/motedeck/chromecast_hid_tap_windows.py` —— 符号缓存跟数据根走
+- `apps/windows/motedeck/src/motedeck/interception_driver_install.py`、`winuhid_driver_install.py` —— 驱动安装日志跟数据根走
+- `apps/windows/motedeck/src/motedeck/vokie_bridge.py` —— 便携模式不再额外写旧路径兼容副本
+
+原始版权归上游作者所有；完整许可见 [LICENSE.md](LICENSE.md)，上游归属见 [ATTRIBUTION.md](apps/windows/motedeck/ATTRIBUTION.md)。
+
+---
+
+## 上游 README 原文
+
+以下内容沿用上游 0.4.5，功能描述同样适用于本版本（数据存放位置除外）。
 
 欢迎通过 [Issues](https://github.com/HZDavy/MoteDeck/issues) 提交功能建议与 Bug 反馈，也欢迎直接提交 [Pull Request](https://github.com/HZDavy/MoteDeck/pulls)；使用说明见[使用帮助](https://hzdavy.github.io/MoteDeck/help/)。
 
