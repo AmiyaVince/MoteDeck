@@ -294,6 +294,27 @@ def _qml_directory() -> Path:
     return Path(__file__).resolve().parent / "qml"
 
 
+def _apply_portable_engine_paths(engine: object) -> None:
+    """Keep Qt's own QML artifacts inside the portable data root.
+
+    One Qt-side write would otherwise land in ``%LOCALAPPDATA%\\MoteDeck``
+    even after the portable config root is in place: the ``ui.ini`` written
+    by ``Tokens.qml``'s ``Settings`` element (``AppConfigLocation``). It is
+    redirected through the ``settingsConfigDirectory`` context property,
+    which Tokens.qml prefers over the standard path. The QML *disk* cache is
+    handled separately by ``QML_DISABLE_DISK_CACHE`` (PySide6 exposes no
+    setter for its location).
+    """
+
+    root = config.config_root()
+    try:
+        engine.rootContext().setContextProperty(  # type: ignore[attr-defined]
+            "settingsConfigDirectory", str(root)
+        )
+    except (AttributeError, RuntimeError):
+        pass
+
+
 def _settings_window_handle(window: object) -> int:
     if sys.platform != "win32":
         return 0
@@ -875,6 +896,13 @@ def run_settings_window(
     # design language for Qt Quick Controls; it renders (as a software
     # fallback, not native WinUI3) on non-Windows hosts too, which is what
     # this candidate's offscreen render/screenshot step below relies on.
+    # 便携版不在自己的目录之外留缓存：Qt 把 QML 磁盘缓存和 RHI 管线缓存都写在
+    # %LOCALAPPDATA%\MoteDeck\cache 下，而 PySide6 没有暴露改路径的接口，
+    # 所以两个缓存都直接关掉（代价只是每次启动多编译一次 QML / 着色器）。
+    if config.portable_data_root() is not None:
+        os.environ.setdefault("QML_DISABLE_DISK_CACHE", "1")
+        os.environ.setdefault("QSG_RHI_DISABLE_DISK_CACHE", "1")
+
     QQuickStyle.setStyle("FluentWinUI3")
 
     app = QGuiApplication.instance() or QGuiApplication(sys.argv)
@@ -959,6 +987,7 @@ def run_settings_window(
         )
 
         engine = QQmlApplicationEngine()
+        _apply_portable_engine_paths(engine)
         qml_dir = _qml_directory()
         engine.addImportPath(str(qml_dir))
 

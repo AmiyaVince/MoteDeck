@@ -41,17 +41,11 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _remote_mic_quicker_state_file() -> str:
+    from . import config
+
     if dev_session.is_isolated():
         return str(dev_session.isolated_root() / "quicker-navigation.json")
-    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
-    if not local_app_data:
-        return ""
-    return os.path.join(
-        local_app_data,
-        "RemoteMic",
-        "RC003",
-        "quicker-navigation.json",
-    )
+    return str(config.config_root() / "quicker-navigation.json")
 
 
 class CommandSendResult(Enum):

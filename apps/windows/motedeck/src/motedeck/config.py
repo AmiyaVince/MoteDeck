@@ -1,6 +1,11 @@
 """Configuration persistence with an enforced privacy contract.
 
-Config root: ``%LOCALAPPDATA%\\MoteDeck`` (falls back to the
+Config root, frozen build (this fork's portable layout): ``<app dir>\\data``,
+i.e. the ``data`` directory sitting next to the executable, so config, key
+bindings, logs and the update cache all travel with the application folder.
+``MOTEDECK_DATA_ROOT`` overrides it when an explicit root is needed.
+
+Config root, source launch: ``%LOCALAPPDATA%\\MoteDeck`` (falls back to the
 user's home directory if ``LOCALAPPDATA`` is unset, e.g. when unit testing on
 non-Windows). Two JSON files live there: ``config.json`` (tuning/behavior) and
 ``key_bindings.json`` (per-button actions plus the voice hotkey).
@@ -22,12 +27,18 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 APP_ID = "MoteDeck"
+# Portable layout: the frozen build keeps every writable artifact in one folder
+# next to the executable, so the whole application directory can be copied to
+# another drive or machine and keeps working with the same configuration.
+PORTABLE_DATA_DIRECTORY_NAME = "data"
+PORTABLE_DATA_ROOT_ENV = "MOTEDECK_DATA_ROOT"
 # Configuration previously lived under %LOCALAPPDATA%\RemoteMic\RC003;
 # config_root() migrates that tree into the new single-level root once.
 LEGACY_CONFIG_ROOT_SEGMENTS = ("RemoteMic", "RC003")
@@ -201,10 +212,52 @@ def _migrate_legacy_config_root(root: Path) -> None:
         return
 
 
+def application_directory() -> Optional[Path]:
+    """Directory holding the frozen executable, or ``None`` from source.
+
+    ``sys.frozen`` is only set by PyInstaller-style freezers, so a source
+    launch (development, tests) always keeps the historical per-user root.
+    """
+
+    if not getattr(sys, "frozen", False):
+        return None
+    executable = (getattr(sys, "executable", "") or "").strip()
+    if not executable:
+        return None
+    try:
+        return Path(executable).resolve().parent
+    except OSError:
+        return None
+
+
+def portable_data_root() -> Optional[Path]:
+    """Portable data root for the frozen build, or ``None`` from source.
+
+    This fork ships as a single self-contained folder: ``config.json``,
+    ``key_bindings.json``, ``logs/`` and ``updates/`` all live in ``data``
+    next to the main executable. Nothing is written under ``%LOCALAPPDATA%``,
+    so the folder stays movable and removable without leaving traces.
+
+    ``MOTEDECK_DATA_ROOT`` wins over the folder next to the executable: it is
+    the escape hatch for running a second profile from one installation.
+    """
+
+    override = os.environ.get(PORTABLE_DATA_ROOT_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
+    directory = application_directory()
+    if directory is None:
+        return None
+    return directory / PORTABLE_DATA_DIRECTORY_NAME
+
+
 def config_root() -> Path:
     from . import dev_session
     if dev_session.is_isolated():
         return dev_session.isolated_root()
+    portable = portable_data_root()
+    if portable is not None:
+        return portable
     base = os.environ.get("LOCALAPPDATA")
     if not base:
         base = str(Path.home())

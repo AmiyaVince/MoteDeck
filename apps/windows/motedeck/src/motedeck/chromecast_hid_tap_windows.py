@@ -113,10 +113,9 @@ def _pdb_identity(path: Path) -> tuple[str, str]:
 
 
 def _symbol_cache() -> Path:
-    root = os.environ.get("LOCALAPPDATA")
-    if not root:
-        raise TapError("hid_symbol_unavailable")
-    return Path(root) / "RemoteMic" / "HidSymbols"
+    from . import config
+
+    return config.config_root() / "hid-symbols"
 
 
 def _record_symbol(record, state, sha256, pdb_index="", http_status=-1, pdb_bytes=-1):

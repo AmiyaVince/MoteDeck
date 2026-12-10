@@ -68,10 +68,26 @@ def legacy_discovery_path(config_root: Path) -> Path:
     return root.parent.joinpath(*LEGACY_DISCOVERY_ROOT_SEGMENTS) / DISCOVERY_FILE_NAME
 
 
+def _is_portable_root(root: Path) -> bool:
+    from . import config
+
+    portable = config.portable_data_root()
+    if portable is None:
+        return False
+    try:
+        return Path(root).resolve() == Path(portable).resolve()
+    except OSError:
+        return False
+
+
 def discovery_paths(config_root: Path) -> List[Path]:
     """Return every discovery file location, primary first."""
 
     primary = discovery_path(config_root)
+    if _is_portable_root(config_root):
+        # 便携版整个目录就是唯一数据根：不再向旧版插件的兼容路径写第二份，
+        # 免得便携目录里凭空长出 RemoteMic 文件夹。
+        return [primary]
     legacy = legacy_discovery_path(config_root)
     if legacy == primary:
         return [primary]

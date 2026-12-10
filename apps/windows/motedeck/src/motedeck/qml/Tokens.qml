@@ -15,9 +15,14 @@ QtObject {
         + palette.window.b * 0.114 < 0.5
 
     // 外观：0 跟随系统，1 浅色，2 深色；本地持久化
+    // settingsConfigDirectory 由 qt_settings_app 注入，指向当前数据根目录
+    // （便携版即程序旁边的 data 目录）；没有注入时退回 Qt 的默认位置。
     property Settings uiSettings: Settings {
         category: "appearance"
-        location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/ui.ini"
+        location: (typeof settingsConfigDirectory === "string"
+                   && settingsConfigDirectory !== ""
+                   ? settingsConfigDirectory
+                   : StandardPaths.writableLocation(StandardPaths.AppConfigLocation)) + "/ui.ini"
         property int themeMode: 0
     }
     readonly property int themeMode: uiSettings.themeMode
