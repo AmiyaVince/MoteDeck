@@ -1,10 +1,34 @@
-MoteDeck便携版 - 小米遥控器2 Pro Windows 客户端
+MoteDeck 便携版（个人 Fork）- 小米遥控器 2 Pro Windows 客户端
 ================================================
 
-这是解压即用的便携版，不是安装程序。请先完整解压整个 ZIP，再双击解压目录
-根层唯一的“MoteDeck <版本号>.exe”。根层另外两个文件夹是“app”和
-“docs”；不要单独复制 EXE，也不要移动、改名或删除“app”中的组件。
-“docs”只放使用说明、许可和来源资料，不参与程序运行。
+本目录是基于 MoteDeck 0.4.5 的个人便携版，双击 MoteDeck.exe 即可运行，
+没有安装程序，也不要求解压到特定位置。
+
+与官方版的唯一区别：所有可写数据都在本目录里
+------------------------------------------------
+官方版把设置、日志、更新缓存写在 %LOCALAPPDATA%\MoteDeck；本便携版全部放在
+程序旁边的 data 目录，整个文件夹可以整体搬到别的盘符、U 盘或另一台电脑，
+配置与按键映射跟着走：
+
+    data\config.json          配置
+    data\key_bindings.json    按键映射与语音键
+    data\logs\                运行日志（含驱动安装日志）
+    data\ui.ini               主题设置
+    data\updates\             更新包缓存
+    data\hid-symbols\         遥控器符号缓存
+
+程序不在 %LOCALAPPDATA% 留任何文件（Qt 的 QML / RHI 磁盘缓存已关闭）。
+需要第二套配置时，启动前设置环境变量 MOTEDECK_DATA_ROOT=<目录> 再运行即可。
+
+目录说明
+--------
+    MoteDeck.exe    主程序，双击运行
+    app\            运行时依赖，不要单独移动、改名或删除
+    docs\           使用说明、许可与来源资料，不参与运行
+    data\           第一次运行后自动生成，全部个人数据都在这里
+
+上游项目：https://github.com/HZDavy/MoteDeck
+本 Fork：https://github.com/AmiyaVince/MoteDeck
 
 切换旧版
 --------
@@ -41,7 +65,7 @@ MoteDeck便携版 - 小米遥控器2 Pro Windows 客户端
 
 便携版会下载同一次 Release 的便携 ZIP，并核对 SHA256SUMS.txt；GitHub 提供资产摘要时
 也会一并核对。最新版文件未上传完整时直接提示，不会推荐旧版本。下载先保存在
-%LOCALAPPDATA%\MoteDeck\updates\<版本号> 缓存，校验后把完整文件放到 Windows
+本目录 data\updates\<版本号> 缓存，校验后把完整文件放到 Windows
 实际桌面；同名同内容复用，不同内容加序号，不覆盖已有文件。只清理自己的过期缓存，
 不清理桌面更新包。桌面不可写时保留已校验缓存并提示重试。
 
@@ -66,14 +90,15 @@ MoteDeck便携版 - 小米遥控器2 Pro Windows 客户端
 
 数据与移除
 ----------
-程序设置和日志位于 %LOCALAPPDATA%\MoteDeck，不在便携目录中，并与安装版及其它便携副本共用。
-从旧版本升级时，首次启动会把 %LOCALAPPDATA%\RemoteMic\RC003 里的旧数据自动复制到
-上述新目录，旧目录不会自动删除。
-如果以后不再使用任何MoteDeck版本，先在“设备”页点击“移除权限”并确认一次 UAC，
-再删除解压目录。“移除权限”会让当前 Windows 账号下所有MoteDeck版本的自定义按键映射
+本便携版的设置、按键映射、日志、更新缓存和主题设置全部位于本目录的 data 文件夹，
+不与安装版或其他副本共用，也不写入 %LOCALAPPDATA%。想便携带走就整目录复制，
+想彻底清掉就直接删除整个文件夹（先右键通知区域图标选“完全退出”）。
+
+注意：已授权过的管理员按键助手是 Windows 账号级的，不随目录删除而移除。
+以后确定不再使用任何 MoteDeck 版本时，先在“设备”页点击“移除权限”并确认一次 UAC，
+再删除解压目录。“移除权限”会让当前 Windows 账号下所有 MoteDeck 版本的自定义按键映射
 同时失效；以后从其它安装版或便携版重新启用时，需要再次确认 UAC。直接删除解压目录
-只会移除程序本体，不会自动移除已授权助手，也不会删除这些设置和日志。只有确定
-以后不再使用任何 MoteDeck 版本时，才手动删除该 LocalAppData 目录。
+只会移除程序本体，不会自动移除已授权助手。
 
 许可、第三方来源和
 素材说明见本“docs”目录中的 LICENSE.txt、COPYRIGHT.txt、THIRD_PARTY_NOTICES.md、
